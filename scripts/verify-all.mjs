@@ -22,7 +22,7 @@ const SEQUENTIAL = [
   'verifyEngine.ts', // NOT *.verify.ts — easy to miss in a glob
   'decoy.verify.ts', 'redherring.verify.ts', 'composed.verify.ts', 'cutpoint.verify.ts',
   'chain.verify.ts', 'mixedGoalPlanner.verify.ts', 'storage.verify.ts',
-  'dragIdentity.verify.ts', 'trapVariants.verify.ts',
+  'dragIdentity.verify.ts', 'trapVariants.verify.ts', 'runOrder.verify.ts',
 ]
 // Both tiers of the search generator, side by side: no wall-clock budgets inside,
 // ~1 min each. They run after the timed harnesses so they cannot disturb them.
