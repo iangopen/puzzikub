@@ -78,31 +78,48 @@ function allSets(cnt: Counts): LSet[] {
 const apply = (cnt: Counts, s: LSet, d: number): void => { for (const i of s) cnt[i] += d }
 const formable = (cnt: Counts, s: LSet): boolean => s.every(i => cnt[i] > 0)
 
+/** A fixed total order on sets (by content), used to count {A,B} once. */
+function setOrder(a: LSet, b: LSet): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]
+  return a.length - b.length
+}
+
 /**
- * PROXY 1 — SOLUTION COUNT. Label-distinct partitions of the bag into valid
- * sets, capped. The smallest remaining label must be covered next; when a
- * label has two copies, the second copy's set is forced to come no earlier in
- * the candidate order than the first's, so {A,B} is not counted again as {B,A}.
+ * PROXY 1 — STRICT PARTITION COUNT. Label-distinct partitions of the bag into
+ * valid sets, capped. The smallest remaining label must be covered next; when a
+ * label has two copies, the second copy's set must not come before the first's
+ * in `setOrder`, so {A,B} is not counted again as {B,A}.
+ *
+ * BUG FIXED in the uniqueness/tier session: that rule used to compare POSITIONS
+ * in the candidate list, but the list is rebuilt after the first copy's set is
+ * removed, so the positions meant different sets. On bags with duplicate tiles
+ * it undercounted, sometimes to 0 for a solvable bag (found by
+ * uniqueness.verify.ts section 4: 17 of 3971 random bags). Bags without
+ * duplicates were never affected.
+ *
+ * This counts a run of six and the same tiles as two runs of three as TWO
+ * partitions. For "does this puzzle have one answer" use `distinctSolutions`
+ * (generator-uniqueness-tiers branch); here a cut run counts as a second answer.
  */
 export function partitionCount(bag: Tile[], cap = 1000): number {
   const cnt = countsOf(bag)
   let found = 0
-  const rec = (from: number, lastIdx: number, lastChoice: number): void => {
+  const rec = (from: number, lastIdx: number, lastSet: LSet | null): void => {
     if (found >= cap) return
     let i = from
     while (i < cnt.length && cnt[i] === 0) i++
     if (i === cnt.length) { found++; return }
-    const cands = setsContaining(cnt, i)
-    for (let k = i === lastIdx ? lastChoice : 0; k < cands.length; k++) {
+    for (const s of setsContaining(cnt, i)) {
       // The smallest label can only START a run — nothing below it remains.
-      if (cands[k][0] !== i) continue
-      apply(cnt, cands[k], -1)
-      rec(i, i, k)
-      apply(cnt, cands[k], +1)
+      if (s[0] !== i) continue
+      if (i === lastIdx && lastSet && setOrder(s, lastSet) < 0) continue
+      apply(cnt, s, -1)
+      rec(i, i, s)
+      apply(cnt, s, +1)
       if (found >= cap) return
     }
   }
-  rec(4, -1, 0)
+  rec(4, -1, null)
   return found
 }
 
@@ -383,4 +400,173 @@ export function refutationDepth(bag: Tile[], committed: Tile[]): 0 | 1 | 2 | 3 {
     apply(cnt, forced, -1)
     if (stranded()) return 2
   }
+}
+
+/** Rule 3 of the trick may lift out at most this many 3-tile runs. */
+export const TRICK_MAX_RUNS = 4
+
+/**
+ * PROXY 7 — THE THREE-RULE TRICK (outside audit of d79e741). A fixed recipe that
+ * needs no thought about the particular puzzle:
+ *
+ *   1. if every colour splits into runs on its own, do that;
+ *   2. otherwise turn every value into one full group;
+ *   3. tiles whose value cannot form a group go into a 3-tile run first, then
+ *      rule 2. Every such tile tries every 3-tile run containing it, up to
+ *      TRICK_MAX_RUNS runs in total.
+ *
+ * Returns true if the recipe solves the bag. A puzzle it solves can be cleared
+ * by someone who learned the recipe once. False does NOT mean "hard": it only
+ * means this one recipe fails.
+ */
+export function solvedByTrick(bag: Tile[]): boolean {
+  if (bag.length === 0) return false
+  // Rule 1. One colour admits no group, so solvable = splits into runs.
+  if (COLORS.every(c => {
+    const own = bag.filter(t => t.c === c)
+    return own.length === 0 || solveBagM2(own).solvable
+  })) return true
+
+  const cnt = countsOf(bag)
+  const rec = (runsLeft: number): boolean => {
+    // The first value whose remaining tiles are not one full group.
+    let v = 1
+    let distinct = 0
+    let dup = -1
+    for (; v < NV; v++) {
+      distinct = 0
+      dup = -1
+      for (let k = 0; k < 4; k++) {
+        const n = cnt[v * 4 + k]
+        if (n > 0) distinct++
+        if (n > 1) dup = k
+      }
+      if (distinct === 0 || (distinct >= 3 && dup < 0)) continue
+      break
+    }
+    if (v === NV) return true // rule 2 finishes every value
+    if (runsLeft === 0) return false
+    // Some tile here must leave in a run. If the value has two copies of one
+    // colour, one copy of it must; otherwise there are under 3 colours and all
+    // of them must, so trying one loses nothing.
+    let k = dup
+    if (k < 0) { k = 0; while (cnt[v * 4 + k] === 0) k++ }
+    for (let a = Math.max(1, v - 2); a <= Math.min(v, 11); a++) {
+      const run = [a * 4 + k, (a + 1) * 4 + k, (a + 2) * 4 + k]
+      if (!formable(cnt, run)) continue
+      apply(cnt, run, -1)
+      const ok = rec(runsLeft - 1)
+      apply(cnt, run, +1)
+      if (ok) return true
+    }
+    return false
+  }
+  return rec(TRICK_MAX_RUNS)
+}
+
+/** How many valid sets contain label `i`: setsContaining(cnt, i).length, without building them. */
+function countSets(cnt: Counts, i: number): number {
+  const n = i >> 2
+  const c = i & 3
+  let lo = n
+  while (lo > 1 && cnt[(lo - 1) * 4 + c] > 0) lo--
+  let hi = n
+  while (hi < 13 && cnt[(hi + 1) * 4 + c] > 0) hi++
+  let out = 0
+  for (let a = lo; a <= n; a++) out += Math.max(0, hi - Math.max(n, a + 2) + 1)
+  let others = 0
+  for (let k = 0; k < 4; k++) if (k !== c && cnt[n * 4 + k] > 0) others++
+  return out + (others === 3 ? 4 : others === 2 ? 1 : 0)
+}
+
+/**
+ * PROXY 8 — CAREFUL PLAYER. ***A PROXY. IT HAS NOT BEEN CHECKED AGAINST PEOPLE.***
+ *
+ * Unlike the guesswork solver (proxy 4) this one looks before it commits: it
+ * always works on the tile with the FEWEST sets it could join (ties broken at
+ * random), tries those sets in random order, and backs out the moment any tile
+ * on the table has no set left. The score is the number of commitments undone
+ * before the puzzle is solved, averaged over `trials` runs. 0 = never wrong.
+ *
+ * It sees the bag only: not the layout, not the planning that par measures, and
+ * it never learns a pattern, so a repetitive puzzle scores the same every time.
+ */
+export function carefulPlayerCost(bag: Tile[], trials = 40, nodeCap = 20_000): { mean: number; capped: number } {
+  const cnt = countsOf(bag)
+  const labels = [...new Set(bag.map(idxOf))]
+  let undone = 0
+  let nodes = 0
+  let capped = 0
+  /** Fewest-sets label, -1 = table empty, -2 = some tile has no set. */
+  const pick = (): number => {
+    let best = -1
+    let bestN = Infinity
+    let ties = 0
+    for (const i of labels) {
+      if (cnt[i] === 0) continue
+      const n = countSets(cnt, i)
+      if (n === 0) return -2
+      if (n < bestN) { bestN = n; best = i; ties = 1 }
+      else if (n === bestN && Math.random() * ++ties < 1) best = i
+    }
+    return best
+  }
+  /** 1 solved, 0 dead end, -1 node cap. */
+  const rec = (): 1 | 0 | -1 => {
+    const i = pick()
+    if (i === -1) return 1
+    if (i === -2) return 0
+    const cands = setsContaining(cnt, i)
+    for (let a = cands.length - 1; a > 0; a--) {
+      const b = Math.floor(Math.random() * (a + 1))
+      ;[cands[a], cands[b]] = [cands[b], cands[a]]
+    }
+    for (const s of cands) {
+      if (++nodes > nodeCap) return -1
+      apply(cnt, s, -1)
+      const r = rec()
+      apply(cnt, s, +1)
+      if (r !== 0) return r
+      undone++
+    }
+    return 0
+  }
+  for (let t = 0; t < trials; t++) {
+    nodes = 0
+    if (rec() === -1) capped++
+  }
+  return { mean: undone / trials, capped }
+}
+
+const MIRRORS = [false, true]
+const COLOR_MAPS: number[][] = []
+for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) for (let d = 0; d < 4; d++)
+  if (new Set([a, b, c, d]).size === 4) COLOR_MAPS.push([a, b, c, d])
+
+/**
+ * SHAPE: what is left of a puzzle once row order, value shift, 1-13 mirroring
+ * and colour names are ignored. Two puzzles with one shape are the same puzzle
+ * to a player who has solved either. `rack` empty = the shape of the board alone.
+ */
+export function shapeSig(grid: Grid, rack: Tile[]): string {
+  const segs: Tile[][] = []
+  for (const row of grid) {
+    let cur: Tile[] = []
+    for (const t of [...row, null]) {
+      if (t) cur.push(t)
+      else { if (cur.length) segs.push(cur); cur = [] }
+    }
+  }
+  let best = ''
+  for (const mirror of MIRRORS) {
+    const val = (t: Tile): number => (mirror ? 14 - t.n : t.n)
+    const min = Math.min(...[...segs.flat(), ...rack].map(val))
+    for (const map of COLOR_MAPS) {
+      const code = (t: Tile): string => String.fromCharCode(97 + val(t) - min) + map[COLORS.indexOf(t.c)]
+      const set = (ts: Tile[]): string => ts.map(code).sort().join('')
+      const s = `${segs.map(set).sort().join('/')}|${set(rack)}`
+      if (best === '' || s < best) best = s
+    }
+  }
+  return best
 }

@@ -6,16 +6,25 @@
  * time, solution counts and the non-par difficulty proxies from
  * difficultyProxy.ts. Output is Markdown tables on stdout. `filter` is a
  * comma-separated list of row-label substrings (e.g. "decoy,SHIPPED MIX / hard").
+ *
+ * A third argument, `thought`, prints only tables A and D: D holds the columns
+ * that say whether a puzzle needs real thought (trick-solved %, shapes, the
+ * careful-player score) and skips the slow proxies of table B.
+ *   npx tsx src/lib/generatorAudit.ts 400 "SHIPPED MIX,search" thought
  */
 import type { Difficulty, Puzzle, Tile } from '../types'
 import { generatePuzzle, generationStats, FORCE_TYPES, type ForceType } from './generator'
 import { validateGrid } from './validator'
 import { solveBagM2 } from './solver'
 import { formsValidSetAlone, existsNoRelocationWin } from './archetypes'
-import { partitionCount, trapDensity, myopicCascade, guessworkCost, boardTraps, techniqueLadder } from './difficultyProxy'
+import {
+  partitionCount, trapDensity, myopicCascade, guessworkCost, boardTraps, techniqueLadder,
+  solvedByTrick, carefulPlayerCost, shapeSig,
+} from './difficultyProxy'
 
 const N = Number(process.argv[2] ?? 200)
 const FILTER = process.argv[3] ?? ''
+const THOUGHT_ONLY = process.argv[4] === 'thought'
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard', 'extreme']
 const COLORS: Tile['c'][] = ['r', 'b', 'a', 'k']
 
@@ -60,6 +69,7 @@ const f1 = (x: number): string => x.toFixed(1)
 interface Row { label: string; cells: Record<string, string> }
 const tableA: Row[] = []
 const tableB: Row[] = []
+const tableD: Row[] = []
 const mix: string[] = []
 let invariantFailures = 0
 let oracleDisagreements = 0
@@ -86,6 +96,9 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
   }
 
   const pars = puzzles.map(p => p.optimalMoves ?? -1)
+  let trick = 0
+  let one = 0
+  const careful: number[] = []
   const sols: number[] = []
   const deadFrac: number[] = []
   const plaus: number[] = []
@@ -109,6 +122,10 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
     const pc = partitionCount(bag, 1000)
     if (pc === 0) oracleDisagreements++ // solveBagM2 says solvable, the counter found none
     sols.push(pc)
+    if (pc === 1) one++
+    if (solvedByTrick(bag)) trick++
+    careful.push(carefulPlayerCost(bag).mean)
+    if (THOUGHT_ONLY) continue
     const td = trapDensity(bag)
     plaus.push(td.plausible)
     deadFrac.push(td.dead / td.plausible)
@@ -142,6 +159,20 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
       ms: `${f1(mean(times))} / ${f1(pct(times, 0.95))} / ${f1(Math.max(...times))}`,
     },
   })
+  tableD.push({
+    label,
+    cells: {
+      n: String(puzzles.length),
+      trick: `${(100 * trick / puzzles.length).toFixed(0)}% (${trick}/${puzzles.length})`,
+      unique: `${(100 * one / puzzles.length).toFixed(0)}%`,
+      shapes: String(new Set(puzzles.map(p => shapeSig(p.grid, p.rack))).size),
+      boards: String(new Set(puzzles.map(p => shapeSig(p.grid, []))).size),
+      careful: [0.1, 0.5, 0.9].map(q => f1(pct(careful, q))).join(' / '),
+      par: `${Math.min(...pars)}-${Math.max(...pars)}`,
+      ms: `${f1(pct(times, 0.5))} / ${f1(pct(times, 0.95))}`,
+    },
+  })
+  if (THOUGHT_ONLY) { process.stderr.write(`done ${label}\n`); return }
   tableB.push({
     label,
     cells: {
@@ -176,12 +207,17 @@ print('A. Par, size, variety, generation time', [
   ['n', 'n'], ['par', 'par (value:count)'], ['tiles', 'tiles'], ['grid', 'grid rows x cols'],
   ['exact', 'distinct exact'], ['struct', 'distinct structural'], ['rej', 'builder rejections'], ['ms', 'gen ms mean / p95 / max'],
 ], tableA)
-print('B. Non-par difficulty proxies', [
+if (!THOUGHT_ONLY) print('B. Non-par difficulty proxies', [
   ['sols', 'solutions median (min-max)'], ['unique', 'unique'], ['plausible', 'plausible sets'],
   ['dead', 'dead sets'], ['mustBreak', 'board rows that must break'], ['tempting', 'tempting rack tiles dead/total'],
   ['zero', 'forced at move 0'], ['cascade', 'myopic depth'], ['guess', 'guesswork undos'],
   ['ladder', 'ladder steps L0 / L1 / L2 / L3'], ['maxLv', 'hardest technique (level:count)'],
 ], tableB)
+print('D. Does it need real thought? (careful player is a proxy, not checked against people)', [
+  ['n', 'n'], ['trick', 'solved by the 3-rule trick'], ['unique', 'one partition'],
+  ['shapes', 'distinct shapes'], ['boards', 'distinct starting boards'],
+  ['careful', 'careful player undos p10 / p50 / p90'], ['par', 'par range'], ['ms', 'gen ms p50 / p95'],
+], tableD)
 if (mix.length) {
   console.log('\n### C. Shipped archetype mix\n\n| tier | archetypes |\n|---|---|')
   for (const m of mix) console.log(m)
