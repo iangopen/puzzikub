@@ -22,7 +22,7 @@ import {
   formsValidSetAlone, existsNoRelocationWin, obviousSpots,
 } from './archetypes'
 import { mixedLayoutMoves } from './mixedGoalPlanner'
-import { generatePuzzle } from './generator'
+import { drawPuzzle } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log(`  FAIL  ${label}`) } }
@@ -186,7 +186,7 @@ console.log('\n4. generatePuzzle integration (decoy layer wired, hidden tag)')
 for (const diff of DIFFS) {
   let decoys = 0, total = 0, validAll = 0
   for (let i = 0; i < 120; i++) {
-    const p = generatePuzzle(diff)
+    const p = drawPuzzle(diff)
     if (!p) continue
     total++
     if (p.archetypeId === 'runs-to-groups-decoy') {
@@ -204,7 +204,7 @@ for (const diff of DIFFS) {
 {
   const rate = (diff: 'hard' | 'extreme') => {
     let d = 0, n = 0
-    for (let i = 0; i < 300; i++) { const p = generatePuzzle(diff); if (!p) continue; n++; if (p.archetypeId === 'runs-to-groups-decoy') d++ }
+    for (let i = 0; i < 300; i++) { const p = drawPuzzle(diff); if (!p) continue; n++; if (p.archetypeId === 'runs-to-groups-decoy') d++ }
     return d / n
   }
   const rh = rate('hard'), re = rate('extreme')

@@ -1,9 +1,12 @@
-import type { Difficulty, Puzzle } from '../types'
+import type { Difficulty, Puzzle, Tile } from '../types'
 import {
   buildChain, buildChainVariant, buildComposed, buildComposedVariant, buildCutPoint, buildDecoy, buildDecoyVariant,
   buildRedHerring, buildRedHerringVariant, buildGroupsToRuns, buildRunsToGroups, type ArchetypeType, type ArchetypeResult,
 } from './archetypes'
-import { buildSearch } from './searchGenerator'
+import { idxOf, partitions } from './difficultyProxy'
+import type { Drop } from './mixedGoalPlanner'
+import { buildSearch, replay } from './searchGenerator'
+import { planSetGoal } from './setGoalPlanner'
 
 const BUILDERS: Record<ArchetypeType, (diff: Difficulty) => ReturnType<typeof buildGroupsToRuns>> = {
   'groups-to-runs': buildGroupsToRuns,
@@ -99,7 +102,61 @@ export function isForceType(v: string | null | undefined): v is ForceType {
   return !!v && (FORCE_TYPES as readonly string[]).includes(v)
 }
 
+/** Solutions looked at per puzzle. The most any builder makes is 81 (extreme groups-to-runs). */
+export const MAX_SOLUTIONS = 100
+/** Steps shared by the short searches that rank the solutions of a puzzle with several. */
+const RANK_STEPS = 700_000
+/** Then this many longer searches, spread over the best-ranked solutions. Many short
+ * runs find more than a few long ones: a run that starts badly rarely recovers. */
+const SEARCHES = 16
+const SEARCH_STEPS = 60_000
+
 /**
+ * The shortest route to a win that the planner finds, over every solution of the
+ * puzzle: the player may finish with any of them. A route counts only if it wins in
+ * the app's own reducer in exactly that many moves. The planner has its own seeded
+ * random numbers, so a puzzle always gets the same answer and Math.random is untouched.
+ *
+ * The search is a heuristic, so a shorter route may still exist (par.verify.ts
+ * measures how often a much longer search finds one).
+ */
+export function shortestRoute({ grid, rack }: Pick<Puzzle, 'grid' | 'rack'>): Drop[] | null {
+  const bag = [...grid.flat().filter((t): t is Tile => t !== null), ...rack]
+  const tiles = new Map(bag.map(t => [idxOf(t), t])) // the planner reads number and colour only
+  let best: Drop[] | null = null
+  const plan = (goal: Tile[][], seed: number, steps: number): number => {
+    const route = planSetGoal(grid, rack, goal, steps, seed)
+    if (!route) return Infinity
+    if (!best || route.moves < best.length) {
+      const end = replay(grid, rack, route.witness)
+      if (end.won && end.moves === route.moves) best = route.witness
+    }
+    return route.moves
+  }
+  let goals = partitions(bag, MAX_SOLUTIONS).map(p => p.map(s => s.map(i => tiles.get(i)!)))
+  if (goals.length > 1) {
+    const steps = 4 * Math.floor(Math.min(40_000, RANK_STEPS / goals.length) / 4) // the planner wants a multiple of 4
+    const rank = new Map(goals.map(g => [g, plan(g, 1, steps)]))
+    goals = goals.sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, SEARCHES)
+  }
+  if (goals.length) for (let i = 0; i < SEARCHES; i++) plan(goals[i % goals.length], 2 + i, SEARCH_STEPS)
+  return best
+}
+
+/**
+ * A new puzzle, with par set HERE for every builder: the shortest route found, or the
+ * builder's own number if that is lower. The builders plan towards one kind of layout
+ * (their `minMoves`), which put par up to 13 moves too high.
+ */
+export function generatePuzzle(diff: Difficulty, forceType?: ForceType): Puzzle | null {
+  const p = drawPuzzle(diff, forceType)
+  return p && { ...p, optimalMoves: Math.min(p.optimalMoves, shortestRoute(p)?.length ?? Infinity) }
+}
+
+/**
+ * The puzzle itself, still with the builder's own move count. The app never calls
+ * this; harnesses that draw hundreds of puzzles only to look at the board do.
+ *
  * Direction is chosen ~50/50 per puzzle so players meet both across a session.
  * It is recorded on archetypeId for internal use only — nothing player-facing
  * reveals it, since naming the mechanic gives away the solution.
@@ -117,7 +174,7 @@ export function isForceType(v: string | null | undefined): v is ForceType {
  * forcing 'decoy' at easy returns null). Failing visibly is the point of a dev
  * flag — silently handing back a different variant would defeat it.
  */
-export function generatePuzzle(diff: Difficulty, forceType?: ForceType): Puzzle | null {
+export function drawPuzzle(diff: Difficulty, forceType?: ForceType): Puzzle | null {
   if (forceType) {
     switch (forceType) {
       case 'pure-groups-to-runs': return generateArchetype('groups-to-runs', diff)

@@ -24,8 +24,8 @@ with or endorsed by** the makers of Rummikub.
 - You win when the rack is empty and every set on the board is valid. The
   obvious placement never works: building new sets means taking apart ones that
   are already valid.
-- **Par** is the move count of the solution the generator built the puzzle
-  around. It is a target, not a proven minimum. Undo and Reset are always
+- **Par** is the length of the shortest solution the generator's search found. It
+  is a target, not a proven minimum. Undo and Reset are always
   available.
 - Four difficulties: easy, medium, hard and extreme.
 
@@ -79,15 +79,16 @@ be checked directly. Every generated puzzle must pass four rules:
 4. Dropping each rack tile into its most obvious spot without touching the board
    does **not** win.
 
-Twelve standalone check scripts (no test framework) re-verify these rules on
+Standalone check scripts (no test framework) re-verify these rules on
 freshly generated puzzles. They also confirm that each trap really is a dead
-end, that par matches a simulated playthrough, and that the solver agrees with
+end, that par is reached by a simulated playthrough and rarely beaten by a much longer
+search, and that the solver agrees with
 an independent second solver. Browser checks drive a real headless Chrome
 through the Chrome DevTools Protocol, including genuine touch events.
 
 ```sh
-npm run verify         # build + lint + engine checks + browser checks (~6 min)
-npm run verify:full    # the same, plus the slowest planner check (~8 min)
+npm run verify         # build + lint + engine checks + browser checks (~8 min)
+npm run verify:full    # the same, plus the slowest planner check (~10 min)
 npm run verify:live    # smoke-test the deployed site
 ```
 

@@ -13,7 +13,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { launch, sleep } from './lib/cdp.mjs'
-import { Checks, startServer, openPlay, readState, cellAt, visibleEmptyCells } from './lib/app.mjs'
+import { Checks, startServer, openPlay, readState, cellAt, visibleEmptyCells, planRoute, playDrops, rackPoint } from './lib/app.mjs'
 
 const OUT = 'docs/screenshots'
 const QUERY = '?forceArchetype=search'
@@ -34,43 +34,8 @@ async function fit(page, view) {
   }
 }
 
-/** The cheapest route from the board on screen, worked out by the app's own modules. */
-const route = page => page.eval(async () => {
-  const { setsContaining, setOrder, countsOf } = await import('/puzzikub/src/lib/difficultyProxy.ts')
-  const { planSetGoal } = await import('/puzzikub/src/lib/setGoalPlanner.ts')
-  const { makeTile } = await import('/puzzikub/src/types.ts')
-  const tile = id => { const [n, c, k] = id.split('_'); return makeTile(+n, c, +k) }
-  const grid = []
-  for (const el of document.querySelectorAll('[data-cell]')) {
-    const [r, c] = el.dataset.cell.split(',').map(Number)
-    ;(grid[r] ??= [])[c] = el.dataset.tileId ? tile(el.dataset.tileId) : null
-  }
-  const rack = [...document.querySelectorAll('[data-rack] [data-tile-id]')].map(e => tile(e.dataset.tileId))
-  const cnt = countsOf([...grid.flat().filter(Boolean), ...rack])
-  const cur = []
-  const solve = (lastIdx, last) => {
-    const i = cnt.findIndex(x => x > 0)
-    if (i < 0) return true
-    for (const s of setsContaining(cnt, i)) {
-      if (s[0] !== i || (i === lastIdx && setOrder(s, last) < 0)) continue
-      s.forEach(x => cnt[x]--); cur.push(s)
-      if (solve(i, s)) return true
-      s.forEach(x => cnt[x]++); cur.pop()
-    }
-    return false
-  }
-  if (!solve(-1, null)) throw new Error('no partition')
-  const plan = planSetGoal(grid, rack, cur.map(s => s.map(i => makeTile(i >> 2, 'rbak'[i & 3]))))
-  return { moves: plan.moves, drops: plan.witness }
-})
-
 /** Press New through the DOM: on a tall board at 100% the button is below the fold. */
 const pressNew = page => page.eval(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'New').click())
-
-const rackPoint = (page, id) => page.eval(id => {
-  const r = document.querySelector(`[data-rack] [data-tile-id="${id}"]`).getBoundingClientRect()
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-}, id)
 
 const ck = new Checks('SEARCH PUZZLES IN THE BROWSER')
 mkdirSync(OUT, { recursive: true })
@@ -152,22 +117,12 @@ try {
     console.log(`  saved ${OUT}/search-${diff}-${device}.png (${playScale * 100}%)`)
 
     const par = Number((await readState(page)).par)
-    const plan = await route(page)
-    const missed = []
-    for (const d of plan.drops) {
-      const s = await readState(page)
-      const from = d.from === 'rack' ? await rackPoint(page, d.key) : cellAt(s, d.r, d.c)
-      const to = cellAt(s, d.tr, d.tc)
-      if (device === 'phone') await page.touchDrag({ x: from.x, y: from.y }, { x: to.x, y: to.y })
-      else await page.mouseDrag({ x: from.x, y: from.y }, { x: to.x, y: to.y })
-      await sleep(60)
-      const t = await readState(page)
-      if (t.moves !== s.moves + 1) missed.push(`${d.from === 'rack' ? 'rack' : `${d.r},${d.c}`}->${d.tr},${d.tc} (cell ends ${Math.round(to.bottom)}, rack starts ${Math.round(s.rackBox.top)})`)
-    }
+    const plan = await planRoute(page)
+    const missed = await playDrops(page, plan, device === 'phone')
     const end = await readState(page)
     const won = await page.eval(() => /cleared ✓ perfect!/.test(document.body.innerText))
     ck.ok(`played to a win in exactly par, by ${device === 'phone' ? 'touch' : 'mouse'}, no scrolling`,
-      won && plan.moves === par && end.moves === par && end.rackCount === 0, `par ${par}, planned ${plan.moves}, moves ${end.moves}, rack ${end.rackCount}, rows ${end.rows}${missed.length ? `, missed: ${missed.join(' ')}` : ''}`)
+      won && plan.length === par && end.moves === par && end.rackCount === 0, `par ${par}, planned ${plan.length}, moves ${end.moves}, rack ${end.rackCount}, rows ${end.rows}${missed.length ? `, missed: ${missed.join(' ')}` : ''}`)
   }
 } catch (err) {
   ck.crash('run', err)

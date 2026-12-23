@@ -74,3 +74,13 @@
   the neighbour loop) gave nothing and were reverted; the profile pointed at
   `lineCanCover`, which was fixed without touching the budget.
 - Not merged, not deployed, not played by a person.
+
+## 2026-12-23 — par corrected (branch `search-generator`)
+- Reproduced the review first: a shorter route existed on 99 of 100 hard and all extreme
+  template puzzles. Builders plan for one kind of layout; par now comes from one search in
+  `generatePuzzle`, whatever the builder.
+- One planner run missed the best route on 23 of 76 medium puzzles. More steps hardly
+  helped; a reward for goal cells on occupied cells and less heat did.
+- Six long searches left hard and extreme at 5-6% beaten, on the limit. Sixteen short ones
+  cost the same and brought it to 0-3%.
+- Not merged, not deployed. The live site shows the old numbers.

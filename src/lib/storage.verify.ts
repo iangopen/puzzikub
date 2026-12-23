@@ -26,7 +26,7 @@ import { usedIds, mintTile } from './editorRules'
 import { validateGrid, getInvalidCells } from './validator'
 import { solveBagM2 } from './solver'
 import { isTrivial, formsValidSetAlone, existsNoRelocationWin } from './archetypes'
-import { generatePuzzle } from './generator'
+import { drawPuzzle } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => {
@@ -140,7 +140,7 @@ console.log('\n3. Real generated puzzles: strip ids -> migrate -> must be identi
   let firstMismatch = ''
   for (const diff of ['easy', 'medium', 'hard', 'extreme'] as const) {
     for (let i = 0; i < 25; i++) {
-      const fresh = generatePuzzle(diff)
+      const fresh = drawPuzzle(diff)
       if (!fresh) continue
       total++
       const legacy = stripIds(fresh)
@@ -182,7 +182,7 @@ console.log('\n4. Fresh puzzle save -> load round-trip must not alter anything')
   let unchanged = 0, kept = 0, minted = 0
   const N = 40
   for (let i = 0; i < N; i++) {
-    const fresh = generatePuzzle((['easy', 'medium', 'hard', 'extreme'] as const)[i % 4])
+    const fresh = drawPuzzle((['easy', 'medium', 'hard', 'extreme'] as const)[i % 4])
     if (!fresh) continue
     store.clear()
     saveLibrary([fresh])
@@ -198,7 +198,7 @@ console.log('\n4. Fresh puzzle save -> load round-trip must not alter anything')
   check('nothing is re-minted on a puzzle that already has ids', minted === 0 && kept > 0)
 
   // Idempotence: migrating an already-migrated blob changes nothing.
-  const fresh = generatePuzzle('hard')!
+  const fresh = drawPuzzle('hard')!
   const once = migrateLibrary([stripIds(fresh)]).puzzles
   const twice = migrateLibrary(JSON.parse(JSON.stringify(once))).puzzles
   check('migration is idempotent (migrate twice == migrate once)',

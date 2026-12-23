@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs'
 import { type Grid, type Tile, makeTile } from '../types'
 import { existsNoRelocationWin, formsValidSetAlone } from './archetypes'
 import { boardWork, idxOf, onePartition, partitionCount, rowSets, shapeSig, solvedByTrick } from './difficultyProxy'
-import { generatePuzzle } from './generator'
+import { drawPuzzle, generatePuzzle } from './generator'
 import { mixedLayoutMoves, type Drop } from './mixedGoalPlanner'
 import { buildSearch, buildSearchPuzzle, hardestBoard, maxShared, replay, SEARCH_PARAMS } from './searchGenerator'
 import { planSetGoal } from './setGoalPlanner'
@@ -432,7 +432,7 @@ for (const diff of DIFFS) {
 }
 {
   let leaked = 0
-  for (const diff of DIFFS) for (let i = 0; i < 300; i++) if (generatePuzzle(diff)?.archetypeId === 'search') leaked++
+  for (const diff of DIFFS) for (let i = 0; i < 300; i++) if (drawPuzzle(diff)?.archetypeId === 'search') leaked++
   check(`${300 * DIFFS.length} ordinary ${DIFFS.join('/')} puzzles: none come from search`, leaked === 0)
 }
 {

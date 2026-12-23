@@ -2,7 +2,8 @@
  * setGoalPlanner.ts — par for a goal given as a LIST OF SETS, any mixture of
  * runs and groups, any number of duplicate tiles. Pure module, no React.
  *
- * Used by searchGenerator.ts. It exists because `bindMinCostGoal` enumerates
+ * Used by searchGenerator.ts, and by generator.ts for the par of every puzzle.
+ * It exists because `bindMinCostGoal` enumerates
  * 2^d copy pairings and (on purpose) throws above 6 duplicate labels, and
  * searched puzzles usually have more. This planner never enumerates pairings:
  *
@@ -16,8 +17,10 @@
  *     colour orders and copy pairings. The best layout seen is kept, so it can
  *     only improve on step 1.
  *
- * 120,000 steps (about 45 ms) missed the best known route on 3 of 870 puzzles,
- * each time by one move; 40,000 steps missed 11.
+ * One run of 120,000 steps (about 35 ms) is enough for search puzzles. Some template
+ * boards are harder: a run finds the best known route of a medium runs-to-groups
+ * puzzle about 3 times in 4 and of an extreme red herring about every other time, so
+ * generator.ts runs several seeds.
  *
  * Step 2 is a heuristic, so the result is an UPPER BOUND on the cheapest win.
  * Callers must replay `witness` through the real reducer (searchGenerator does).
@@ -45,6 +48,8 @@ function prng(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
+
+const OVERLAP_REWARD = 0.4
 
 /** Where one goal set stands: its row, its first column, and its labels left to right. */
 interface Spot { row: number; col: number; order: number[] }
@@ -177,6 +182,14 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
     }
   }
   const seen = new Int16Array(tiles.length)
+  /** Goal cells on which a tile stands now, after `saved()`. A cycle needs all its goal
+   * cells to be such cells but pays only once it closes, so the annealing gets a small
+   * reward for each: without it, medium runs-to-groups found its best route a third as often. */
+  const overlap = (): number => {
+    let n = 0
+    for (let i = 0; i < tiles.length; i++) if (tileAt[to[i]] >= 0) n++
+    return OVERLAP_REWARD * n
+  }
   /** fixed + cycles: what a layout saves over moving every tile once. */
   const saved = (): number => {
     bind()
@@ -200,23 +213,25 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
   }
   const pairs = [...need].filter(([, n]) => n === 2).map(([l]) => l)
   let value = saved()
+  let score = value + overlap() // what the annealing climbs; `top` keeps the real value
   let top = { value, spots: [...spots], flip: flip.slice() }
   const restore = (): void => {
-    value = top.value
     top.spots.forEach((sp, g) => { spots[g] = sp })
     flip.set(top.flip)
+    value = saved()
+    score = value + overlap()
   }
   for (let i = 0; i < steps; i++) {
     // Four cooling rounds, each starting from the best layout so far.
     const phase = (i % (steps / 4)) / (steps / 4)
     if (phase === 0) restore()
-    const heat = 0.7 * (1 - phase) + 0.02
+    const heat = 0.3 * (1 - phase) + 0.02
     const g = int(S)
     const h = int(S)
     const oldG = spots[g]
     const oldH = spots[h]
     let flipped = -1
-    const kind = int(5)
+    const kind = int(pairs.length ? 5 : 4)
     if (kind === 0) { // two colours of a group trade places
       if (isRun[g]) continue
       const order = [...oldG.order]
@@ -238,14 +253,14 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
       spots[h] = { row: oldG.row, col: ch, order: orderAt(h, oldG.row, ch) }
       if (!clear(g) || !clear(h)) { spots[g] = oldG; spots[h] = oldH; continue }
     } else { // the two copies of a tile trade goal cells
-      if (pairs.length === 0) continue
       flipped = pairs[int(pairs.length)]
       flip[flipped] ^= 1
     }
-    const v = saved()
-    if (v >= value || rand() < Math.exp((v - value) / heat)) {
-      value = v
-      if (v > top.value) top = { value, spots: [...spots], flip: flip.slice() }
+    value = saved()
+    const next = value + overlap()
+    if (next >= score || rand() < Math.exp((next - score) / heat)) {
+      score = next
+      if (value > top.value) top = { value, spots: [...spots], flip: flip.slice() }
       continue
     }
     spots[g] = oldG

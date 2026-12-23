@@ -216,3 +216,36 @@ export const grid2str = s => s.cells.map(c => c.sig ?? '.').join(',')
 
 /** How many copies of a tile signature sit on the BOARD (m=2 duplicates share one). */
 export const boardCount = (s, sig) => s.cells.filter(c => c.sig === sig).length
+
+export const rackPoint = (page, id) => page.eval(id => {
+  const r = document.querySelector(`[data-rack] [data-tile-id="${id}"]`).getBoundingClientRect()
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+}, id)
+
+/** The route behind par for the board on screen, from the app's own generator module. */
+export const planRoute = page => page.eval(async () => {
+  const { shortestRoute } = await import('/puzzikub/src/lib/generator.ts')
+  const { makeTile } = await import('/puzzikub/src/types.ts')
+  const tile = id => { const [n, c, k] = id.split('_'); return makeTile(+n, c, +k) }
+  const grid = []
+  for (const el of document.querySelectorAll('[data-cell]')) {
+    const [r, c] = el.dataset.cell.split(',').map(Number)
+    ;(grid[r] ??= [])[c] = el.dataset.tileId ? tile(el.dataset.tileId) : null
+  }
+  return shortestRoute({ grid, rack: [...document.querySelectorAll('[data-rack] [data-tile-id]')].map(e => tile(e.dataset.tileId)) })
+})
+
+/** Play a route with real input, without scrolling. Returns the drops that did not count as one move. */
+export async function playDrops(page, drops, touch) {
+  const missed = []
+  for (const d of drops) {
+    const s = await readState(page)
+    const from = d.from === 'rack' ? await rackPoint(page, d.key) : cellAt(s, d.r, d.c)
+    const to = cellAt(s, d.tr, d.tc)
+    await (touch ? page.touchDrag({ x: from.x, y: from.y }, { x: to.x, y: to.y }) : page.mouseDrag({ x: from.x, y: from.y }, { x: to.x, y: to.y }))
+    await sleep(60)
+    const t = await readState(page)
+    if (t.moves !== s.moves + 1) missed.push(`${d.from === 'rack' ? 'rack' : `${d.r},${d.c}`}->${d.tr},${d.tc} (cell ends ${Math.round(to.bottom)}, rack starts ${Math.round(s.rackBox.top)})`)
+  }
+  return missed
+}

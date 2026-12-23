@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. A dev-only play-test mode, `?playtest=1`, is ready for Ian to use.*
+*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. A dev-only play-test mode, `?playtest=1`, is ready for Ian to use. Par is now corrected for every generated puzzle (the live site still shows the old, too high numbers).*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,8 +16,8 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 14 engine harnesses + verify:mobile + verify:library  (~6 min)
-npm run verify:full   the same + valueGroupPlanner                                  (~8 min)
+npm run verify        build + lint + 15 engine harnesses + verify:mobile + verify:library + verify-par  (~8 min)
+npm run verify:full   the same + valueGroupPlanner                                  (~10 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
 Exit 1 on any failure, with a per-step summary (`scripts/verify-all.mjs`). Two
@@ -173,7 +173,15 @@ harness needs an independent oracle. Note the cut-point archetype **cannot** use
 it at all — `solveBag` rejects its bags outright, which is precisely the
 NODUP proof that the archetype requires m=2.
 
-### 3. The cost model (Step 6) — how par is computed
+### 3. The cost model (Step 6) — how the BUILDERS count moves
+***The par a player sees is NOT the builder's `minMoves`.*** `generatePuzzle` in
+`generator.ts` replaces it, in one place for every builder, with the shortest route
+`planSetGoal` finds over all solutions (`shortestRoute`), accepted only if replaying it
+through `playReducer` wins in exactly that many moves. The builders aim at one kind of
+layout, so their number was up to 13 moves too high. Everything below, and every par
+pinned in a builder's harness, is about the builder's number: still a valid check of that
+code, not a statement about how short a puzzle is.
+
 For a goal layout (an injective tile→cell map) the misplaced tiles form a
 functional graph whose components are simple paths and simple cycles, so:
 ```
@@ -202,25 +210,27 @@ window slot saying "red 4" can be filled by either copy. Therefore:
   **The cut-point archetype sits at exactly d=6**, so lowering this constant
   breaks it; `cutpoint.verify.ts` pins the value.
 
-Known scope limit, unchanged: par is exact for the goal family a builder aims
-at, so it remains an **upper bound** on the true optimum over every conceivable
+Known scope limit: `minMoves` is exact for the goal family a builder aims at, and often
+far above the shortest win. The displayed par is an **upper bound** too, a much closer one, on the true optimum over every conceivable
 winning layout. Full-win BFS is infeasible at real tile counts. Player-facing UI
 says "par", never "optimal".
 
 ### 4. The archetypes now shipping
-| archetype | tiers | par | mechanic |
-|---|---|---|---|
-| `groups-to-runs` | all | 11/16/20/~24 | board = value groups, goal = colour runs |
-| `runs-to-groups` | all | 11/16/20/23 | the mirror |
-| `runs-to-groups-decoy` | hard, extreme | 22 / 25 (variants 19-23 / 22-27) | ONE tempting run-extension that dead-ends |
-| `runs-to-groups-redherring` | hard, extreme | 21 / 24 (shipped: 20-24 / 27-32) | TWO tempting extenders, both dead ends |
-| `runs-to-groups-composed` | hard, extreme | 24 / 27 (extreme also 31) | decoy + red herring on one board, coupled |
-| `cut-point` | **medium only** | **12** | **duplicates force valid runs to be CUT APART** |
-| `chain` | **medium only** | **9** | **a DEDUCTIVE chain: 8 forced deductions in sequence** |
+*Builder par by tier / then the par displayed since 2026-12-23 (median).*
+
+| archetype | tiers | builder par | displayed | mechanic |
+|---|---|---|---|---|
+| `groups-to-runs` | all | 11/13/20/24 | 10/12/16/19 | board = value groups, goal = colour runs |
+| `runs-to-groups` | all | 11/16/20/23 | 11/14/14/17 | the mirror |
+| `runs-to-groups-decoy` | hard, extreme | 22 / 25 (variants 19-23 / 22-27) | 12 / 15 | ONE tempting run-extension that dead-ends |
+| `runs-to-groups-redherring` | hard, extreme | 21 / 24 (shipped: 20-24 / 27-32) | 14 / 19 | TWO tempting extenders, both dead ends |
+| `runs-to-groups-composed` | hard, extreme | 24 / 27 (extreme also 31) | 12 / 18 | decoy + red herring on one board, coupled |
+| `cut-point` | **medium only** | 12 | **12** | **duplicates force valid runs to be CUT APART** |
+| `chain` | **medium only** | 9 | **9** | **a DEDUCTIVE chain: 8 forced deductions in sequence** |
 
 `archetypeId` is internal only — nothing player-facing names the mechanic.
 Dev-only `?forceArchetype=` accepts all of them (each still tier-restricted).
-*The first par in each trap row is the ORIGINAL puzzle, still pinned by its own
+*The first builder par in each trap row is the ORIGINAL puzzle, still pinned by its own
 harness; the bracket is what the `trap-variety` branch ships. See "Branch
 `trap-variety`" under Current status.*
 
@@ -312,8 +322,8 @@ inside the `Board.tsx` width limit.
 See `src/types.ts` for the full definitions (Tile, Grid, Difficulty,
 Screen, Puzzle, DragSrc, NUM_COLOR). Two non-obvious contracts not
 expressed by the types themselves: `Puzzle.grid` is the starting board
-— fully solved, NO gaps, ever; `Puzzle.optimalMoves` is computed from
-construction, not searched.
+— fully solved, NO gaps, ever; `Puzzle.optimalMoves` is the
+shortest route a search found (`generatePuzzle` sets it), an upper bound.
 
 **Full per-step migration history — `MIGRATION_M2_LOG.md`.** The dated Step 1-12
 log, the build-unblock session, and the decoy / red herring / composed / coupled /
@@ -422,9 +432,9 @@ extend it, combine multiple blocks, or use a different approach
 entirely, provided the four invariants above hold and are verified
 with real generated output.
 
-`optimalMoves` should be computed directly from how the puzzle was
-constructed (the builder knows how many tiles must move), not
-recovered later via search.
+`optimalMoves` is set by `generatePuzzle` from a search ("m=2 ARCHITECTURE" §3). The old
+rule here, to take it from the construction, is what made par far too high: the builder
+knows one way to finish, not the shortest one.
 
 ### Verification harness (src/lib/verifyEngine.ts)
 A standalone script, run via `npx tsx src/lib/verifyEngine.ts` (no
@@ -807,7 +817,8 @@ src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter] [th
                              the tables in GENERATOR_AUDIT.md (~10 min unfiltered).
                              `thought` prints only trick %, shapes, careful player
 src/lib/searchGenerator.ts   the SEARCH generator (dev flag only, hard + extreme)
-src/lib/setGoalPlanner.ts    par for any list of goal sets, any number of duplicates
+src/lib/setGoalPlanner.ts    shortest route found for any list of goal sets, any number
+                             of duplicates. generator.ts `shortestRoute` runs it for par
 src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
 src/lib/playtest.ts          ?playtest=1 (dev only): puzzles, timing, saving, export.
                              UI in components/PlaytestPanel.tsx, glue in
@@ -824,6 +835,9 @@ LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
 opens on hard, rack usable at 100% on a 390px phone without scrolling, fit at every
 scale, generation time, one puzzle per tier and device played to a win in par;
 rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
+
+**Par in a browser — `node scripts/verify-par.mjs`** (part of `npm run verify`; a hard puzzle
+won in par, old Library puzzles and running play-tests keep their par, time to a new puzzle).
 
 **Play-test mode in a browser — `node scripts/verify-playtest.mjs`** (32 checks at desktop
 size, 30 by touch at 390px, side by side, under a minute). Not part of `npm run verify`.
@@ -851,6 +865,10 @@ src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proo
                                           invariants, replay, pinned par, and
                                           four broken variants that must fail)
 src/lib/runOrder.verify.ts           15   (a run must read ascending on the board)
+src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier from fixed
+                                          seeds: reached by replay, beaten by a much longer
+                                          search on at most 5%. ~80 s over child processes.
+                                          Arg = another first seed)
 src/lib/playtest.verify.ts            36   (4/4/4 split, save and restore, hidden time,
                                           export, localFlipRows on hand-made puzzles)
 src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
@@ -868,6 +886,34 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-23 — par corrected (branch `search-generator`): NOT merged, NOT deployed
+***The live site shows the old numbers until this ships.*** Table, method and timings:
+**`GENERATOR_AUDIT.md` §10**.
+
+**Verified:**
+- Before, a shorter route than par existed on 53 / 47 / 99 / 100 of 100 easy / medium /
+  hard / extreme puzzles. Now a much longer search beats par on 0 / 0 / 0 / 3 of the same
+  puzzles, by one move, and on 0 / 0 / 1 / 2 of the 400 in `par.verify.ts`.
+  Median extreme par: 26 → 17.
+- Only par moved: the same random seed gives the same boards and racks as before.
+- Every solution is ranked (up to 100; the most any puzzle had was 81, so the cap was
+  never reached), then the best 16 get a full search.
+- `planSetGoal` was improved too (a small reward for goal cells on occupied cells, less
+  heat): one run now finds the best medium runs-to-groups route about 74% of the time, not 28%.
+
+**Do not break:** a new builder needs no par code; `generatePuzzle` sets it. `drawPuzzle` is
+the same puzzle with the builder's number and no search (~0.3 s cheaper): only for harnesses
+that draw hundreds of puzzles and never look at par.
+
+**Open:**
+- Par is still an upper bound. Extreme red herring is the least certain (off by one on 1 of
+  18 here, 3 of 100 extreme puzzles in another sample).
+- Generating takes longer: p50 / p95 306 / 324 ms at easy (was 2 / 4) to 312 / 444 ms at
+  extreme. With the CPU slowed 4x, like a cheap phone, New blocks for 0.9 to 1.7 s. If that
+  is felt, move it to a worker or do fewer searches at easy.
+- Puzzles already saved in a Library keep their old par.
+- Difficulty tuning done by par (the tier tables, the trap variants) used the old numbers.
+
 ### 2026-12-23 — play-test mode (branch `search-generator`): NOT merged, NOT deployed
 **Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=1
 12 puzzles in random order: 4 search hard, 4 search extreme, 4 shipped extreme. Source,
@@ -884,17 +930,17 @@ tier and par stay hidden until the three questions are answered. Progress lives 
   150 search extreme puzzles; 32% and 43% of 600 each. Recorded, never filtered on.
 
 **Reading the results:**
-- ***Shipped par cannot be compared with search par.*** On 118 of 120 shipped extreme
-  puzzles the search planner found a route shorter than par, by 10 to 12 moves on average for the
-  trap archetypes (e.g. decoy par 25, found 15). It did on 0 of 40 search puzzles. So "under par" on a shipped
-  puzzle says nothing. The export has every board and rack, so this can be recomputed.
+- ***A session started before par was corrected (2026-12-23, see above) keeps the old par***
+  on its 4 "Normal mix" puzzles: about 10 moves too high, so "under par" there says
+  nothing. Its search puzzles are fine. Compare with a par recomputed from the exported
+  board and rack (`shortestRoute`). In a new session par means the same for all 12.
 - `moves` and `undos` are since the last reset, as on screen; `movesAllAttempts` and
   `undosAllAttempts` cover the whole puzzle.
 - `measures.solutions` above 1 (some shipped puzzles): the row measures compare the board
   with one of the solutions only.
 
-**Open:** Ian's play-test itself. Then: whether shipped par should be recomputed with
-`setGoalPlanner`, and whether `localFlipRows` goes with lower hardness ratings.
+**Open:** Ian's play-test itself, and whether `localFlipRows` goes with lower hardness
+ratings.
 
 ### 2026-12-23 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
 Numbers, method and printed puzzles: **`GENERATOR_AUDIT.md` §9** (§8 = the first version).
@@ -1094,6 +1140,7 @@ Full numbers, method and the ranked open leads are in **`GENERATOR_AUDIT.md`**.
   (`verifyEngine` and `pairingMin` were changed to retry for this reason).
 - **Deliberate par recalibration: extreme runs-to-groups is L=8 / rack 5 /
   par 23** (was L=7 / par 20, identical to hard). 10×10 grid. No other par moved.
+  *(Builder number; displayed par is now 17.)*
 - Harnesses: eleven, 358 checks, 0 failures; `npm run build` clean;
   `verify:mobile` 120/0.
 
@@ -1136,8 +1183,8 @@ Seven archetypes ship: `groups-to-runs`, `runs-to-groups`, the trap layers
 deduction layers `cut-point` (par 12) and `chain` (par 9). The two medium layers
 share one probability roll so they stay disjoint.
 
-**Both deduction archetypes are structurally LOW-PAR** (9-12 vs medium's base
-16) for the same reason: a valid starting board is necessarily close to the
+**Both deduction archetypes are structurally LOW-PAR** (9-12 vs 12-15 for medium's base,
+as displayed) for the same reason: a valid starting board is necessarily close to the
 goal, so `fixed` is high. Their difficulty is reasoning, not move count. If par
 ever needs to represent them better, that is a difficulty-metric change, not a
 construction bug.
@@ -1151,7 +1198,8 @@ cells, so players can reach it. One move therefore relocates one tile
 (empty target) or two (occupied target). Every cost/move-count claim in
 src/lib/ depends on this.
 
-`optimalMoves` = `planColorRunGoal()` in archetypes.ts. For a goal
+The builder's `minMoves` = `planColorRunGoal()` in archetypes.ts (until 2026-12-23 this
+was also `optimalMoves`, the par on screen). For a goal
 layout (injective tile→cell), the misplaced board tiles form a
 functional graph whose components are simple paths and simple cycles, so
 
@@ -1190,7 +1238,9 @@ its own `runsToGroupsParamsFor` table in archetypes.ts, separate from
 `paramsFor` (which still governs `groups-to-runs` only). Par for this
 direction is exactly `3L + rackSize - 6` (measured, not assumed) — a
 deterministic function of (L, rackSize), still zero variance within a
-difficulty, but now tuned to land in the same range as `groups-to-runs`:
+difficulty, but now tuned to land in the same range as `groups-to-runs`
+(*builder numbers; the tuning compared two overestimates. Displayed medians are 11/14/14/17
+against 10/12/16/19*):
 
 | diff | L | rackSize | par | groups-to-runs avg (measured) |
 |---|---|---|---|---|

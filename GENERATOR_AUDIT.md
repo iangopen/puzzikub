@@ -19,6 +19,11 @@ filters rows (`... 200 decoy`). The proxies live in `src/lib/difficultyProxy.ts`
 | 6 | groups-to-runs has 2 / 16 / 81 solutions at medium / hard / extreme | open |
 | 7 | Medium mixes technique levels 0-3 and par 9-16 | open |
 
+***Every par of a template puzzle in §1-§8 is the BUILDER'S number, which was up to 13
+moves too high (§10).*** Do not compare those pars with each other, with search puzzles or
+with a player's moves. They stay here because they are what was measured at the time and
+what the builder harnesses still pin.
+
 Par is not a difficulty measure across archetypes, and no single proxy below is
 either. The technique ladder (proxy 6) is the closest thing to a shared yardstick
 and is the one the rankings lean on.
@@ -118,7 +123,8 @@ partitionCount vs solveBagM2 disagreements: 0
   tiles) scores 3241; decoy hard (22 tiles) scores 528.
 - **groups-to-runs is the only archetype with many solutions**: exactly 2, 16
   and 81 at medium, hard and extreme. Its L3 steps are free choices. Whether
-  some of those solutions beat par was not tested.
+  some of those solutions beat par was not tested. *(§10: they do. Displayed par is now
+  the shortest route over all of them.)*
 - **Variety.** "Distinct structural" counts boards up to a value shift and a
   colour relabelling. groups-to-runs is effectively never repeated (195-200 of
   200). Everything else is a handful of shapes: runs-to-groups hard 3, decoy 3,
@@ -128,7 +134,7 @@ partitionCount vs solveBagM2 disagreements: 0
   average (p95 1.4-1.5 s), which put the shipped hard and extreme mixes at
   p95 1.2 s and 1.1 s. CLAUDE.md recorded about 0.5 s; this machine measures
   double that.
-- **Medium is the least calibrated tier**: par 9 to 16 and hardest-technique
+- **Medium is the least calibrated tier**: par 9 to 16 (9 to 15 as corrected in §10) and hardest-technique
   levels 0, 1, 2 and 3 all appear.
 - All 4,000 generated puzzles passed invariants (a)-(d), and the independent
   partition counter never disagreed with `solveBagM2`.
@@ -383,9 +389,8 @@ Each is a lead with the measurement behind it, not a conclusion.
 4. **groups-to-runs has many solutions (gain: medium, risk: medium).** 2 / 16 /
    81 at medium / hard / extreme, against 1 for every other archetype. The rack's
    boundary tiles force some colours into runs, but colours without a boundary
-   tile can stay as groups. Not tested: whether any of those solutions costs
-   fewer moves than par (if so par overstates it, as it did for easy
-   runs-to-groups). A partition-count gate plus a rack that puts a boundary tile
+   tile can stay as groups. The builder's par was too high on 38 of 39 hard and 14 of 14
+   extreme puzzles (§10; displayed par is corrected). A partition-count gate plus a rack that puts a boundary tile
    on more colours is the obvious experiment; it will change the par spread.
 
 5. **Medium calibration (gain: medium, risk: low, feel decision).** Medium ships
@@ -395,10 +400,12 @@ Each is a lead with the measurement behind it, not a conclusion.
    cut-point (1374) is above every other medium archetype and could carry a
    share of hard. Both are band edits plus a `ParamsFor` entry; neither was
    made because par 9-12 puzzles in a par-20 tier is a judgement about what
-   the par display should mean.
+   the par display should mean. *(§10: hard is really a par 11-17 tier, so the gap is much
+   smaller than this assumed.)*
 
 6. **Cut-point beyond medium (gain: low, risk: low).** L=13 would give par 16
-   but needs 15 columns. At the 50% board scale that is roughly 400 px against
+   but needs 15 columns. *("Hard's 20" below is a builder number; corrected, hard has a
+   median of 14, so L=13 would not be short for the tier.)* At the 50% board scale that is roughly 400 px against
    about 350 px usable, so it pans even at the smallest preset. Par 16 is also
    still under hard's 20. The scale/pan work removed the hard block, but the
    result is a wide medium puzzle, not a hard one.
@@ -539,8 +546,8 @@ composed 24/27, chain 9. New values, all pinned in `trapVariants.verify.ts`:
 Where a range is shown, par depends on which board row carries the trap colour:
 the goal layout is fixed, so a different row leaves a different number of tiles
 already in place. Mirrored decoys come out 1-3 moves under the original for that
-reason. As everywhere in this engine, par is exact for the goal the builder aims
-at and an upper bound over all layouts.
+reason. These are builder numbers: exact for the goal the builder aims at, and far above
+the shortest win (§10).
 
 ### 7.5 The proof can fail
 
@@ -748,15 +755,17 @@ wins), and a player who uses that can beat par: 27 of 84 puzzles, by up to 4 mov
 
 1. **Play it.** Whether these feel hard, or only fiddly, is not known.
 2. **Par is low (6-17, against 17-32 shipped), because the starting board is close
-   to the solution.** Only about 5 board tiles have to move at the median. The rule
+   to the solution.** *(The comparison was wrong: 17-32 was the builders' number. Corrected,
+   shipped hard is 11-17 and extreme 15-19, about the same as search after §9; see §10.)* Only about 5 board tiles have to move at the median. The rule
    in the brief limits whole finished rows; a row that needs one tile swapped counts
    as changed. A version of the careful player that prefers sets resembling the rows
    on the board did not find these puzzles much easier (median 43.5 against 48.4
    undos at hard, 79.3 against 87.3 at extreme), so the board does not give the
    answer away to that solver. A person may still find a 5-move answer by fiddling.
    If so, the lever is step c: prefer starting boards with a higher par.
-3. **It cannot merge with `generator-uniqueness-tiers` as is.** That branch refuses
-   any puzzle whose par is outside 17-24 (hard) or 25-32 (extreme). Every search
+3. **It cannot merge with `generator-uniqueness-tiers` as is.** *(Its bands were set on
+   builder numbers, so with corrected par they would refuse most template puzzles too.)*
+   That branch refuses any puzzle whose par is outside 17-24 (hard) or 25-32 (extreme). Every search
    puzzle in the table above is below its band (one hard puzzle in the harness run
    reached 17). Search would need its own band, or to skip that check.
 4. **On `main` a run may be laid in any order**, which can beat par (8.4). The tiers
@@ -896,7 +905,8 @@ an earlier run, so par is still an upper bound, not a proven minimum.
 3. **At 100% on a phone**, the rack is always on screen, but on boards of 10 or more rows
    the last rows sit under it, and Undo / Reset / New below it, until the page is scrolled.
    At 75% a board of up to 12 rows fits.
-4. The search generator still cannot merge with the tiers branch's par bands.
+4. The search generator still cannot merge with the tiers branch's par bands, which were
+   set on the builders' numbers (§10).
 
 ### 9.6 Three extreme puzzles in full
 
@@ -944,3 +954,76 @@ SPLIT = must be broken. final = already a goal row. keep = stays whole but needs
   rack   9b 2a 10b 5r
   goal   9r 9b 9a 9k | 2r 2b 2a | 6b 7b 8b 9b 10b | 3b 4b 5b 6b 7b | 10r 10b 10a 10k | 1r 1b 1a 1k | 1r 1b 1a 1k | 4r 4b 4a 4k | 3r 4r 5r | 11r 11a 11k
 ```
+
+## 10. Par corrected (2026-12-23, branch `search-generator`) — NOT merged, NOT deployed
+
+The template builders each plan towards one kind of layout, and that number was shown as
+par. `generatePuzzle` now sets par for every builder: the shortest route `planSetGoal`
+finds over every solution of the bag, accepted only if it replays to a win in exactly that
+many moves. Which puzzles are generated did not change.
+
+### 10.1 Before and after
+
+100 puzzles per tier from fixed seeds, the same boards on both sides. "Beaten" = any search
+found a shorter route that wins in the app's reducer: for each puzzle, every solution at full
+length plus eight runs of 480,000 steps, with other seeds, and all earlier searches.
+
+| tier | archetype | n | par before p10/p50/p90 | beaten | par after p10/p50/p90 | beaten |
+|---|---|---|---|---|---|---|
+| easy | **all** | 100 | 10/11/11 | 53 | 9/10/11 | 0 |
+| | groups-to-runs | 45 | 10/11/11 | 40 | 9/10/10 | 0 |
+| | runs-to-groups | 55 | 11/11/11 | 13 | 10/11/11 | 0 |
+| medium | **all** | 100 | 9/13/16 | 47 | 9/12/14 | 0 |
+| | groups-to-runs | 24 | 13/13/14 | 19 | 12/12/13 | 0 |
+| | runs-to-groups | 28 | 16/16/16 | 28 | 14/14/15 | 0 |
+| | cut-point | 26 | 12/12/12 | 0 | 12/12/12 | 0 |
+| | chain | 22 | 9/9/9 | 0 | 9/9/9 | 0 |
+| hard | **all** | 100 | 19/20/24 | 99 | 11/14/17 | 0 |
+| | groups-to-runs | 39 | 17/20/21 | 38 | 15/16/17 | 0 |
+| | runs-to-groups | 28 | 20/20/20 | 28 | 14/14/14 | 0 |
+| | decoy | 18 | 19/22/23 | 18 | 11/12/12 | 0 |
+| | composed | 9 | 24/24/24 | 9 | 12/12/12 | 0 |
+| | red herring | 6 | 21/24/24 | 6 | 11/14/14 | 0 |
+| extreme | **all** | 100 | 23/26/31 | 100 | 15/17/19 | 3 |
+| | groups-to-runs | 14 | 22/24/25 | 14 | 18/19/19 | 2 |
+| | runs-to-groups | 13 | 23/23/23 | 13 | 17/17/17 | 0 |
+| | decoy | 35 | 23/25/27 | 35 | 15/15/16 | 0 |
+| | composed | 20 | 27/31/31 | 20 | 15/18/19 | 0 |
+| | red herring | 18 | 27/31/32 | 18 | 18/19/20 | 1 |
+| search | hard | 100 | 9/12/17 | 1 | 9/12/17 | 0 |
+| | extreme | 100 | 11/15/20 | 2 | 11/15/20 | 0 |
+
+The three still beaten are each one move too high.
+
+**What this changes in the reading of the tiers.** The old numbers rose 11, 13, 20, 26 from
+easy to extreme; the corrected ones rise 10, 12, 14, 17. Trap puzzles are not longer than
+the plain ones: at hard, decoy and composed (12) are shorter than either base archetype
+(14 and 16). Search puzzles are not short: 12 and 15 against 14 and 17.
+
+### 10.2 How the search is spent
+
+One run of the old planner was not enough for template boards: it missed the best known
+route on 23 of 76 single-solution medium puzzles, and more steps hardly helped. The best
+routes close more swap cycles, and a cycle paid nothing until complete. Two changes to
+`planSetGoal`: a reward of 0.4 for each goal cell on which a tile stands now, and a starting
+heat of 0.3 instead of 0.7. One run then found the best medium runs-to-groups route about
+74% of the time instead of 28%.
+
+Many short runs beat a few long ones, so each puzzle gets 16 runs of 60,000 steps. A puzzle
+with several solutions first ranks them all with short runs, and the 16 go to the best.
+Solutions are capped at 100; the most seen is 81 (extreme groups-to-runs), so the cap was
+reached on 0 of 400. But only the 16 best-ranked of those 81 get a full run, which is why
+that archetype is still sometimes one move off.
+
+### 10.3 Generation time (100 puzzles per row, Node, ms)
+
+| | before p50 / p95 | after p50 / p95 |
+|---|---|---|
+| easy | 2 / 4 | 306 / 324 |
+| medium | 2 / 11 | 274 / 332 |
+| hard | 1 / 21 | 326 / 385 |
+| extreme | 2 / 39 | 312 / 444 |
+| search hard | 260 / 295 | 607 / 665 |
+| search extreme | 279 / 327 | 657 / 719 |
+
+In headless Chrome with the CPU slowed 4x, the median is 0.9 s at easy and 1.7 s at extreme.

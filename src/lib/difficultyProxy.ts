@@ -102,19 +102,34 @@ export function setOrder(a: LSet, b: LSet): number {
  * (generator-uniqueness-tiers branch); here a cut run counts as a second answer.
  */
 export function partitionCount(bag: Tile[], cap = 1000): number {
+  return eachPartition(bag, cap, () => {})
+}
+
+/** The partitions themselves, up to `cap`. */
+export function partitions(bag: Tile[], cap: number): LSet[][] {
+  const out: LSet[][] = []
+  eachPartition(bag, cap, p => out.push([...p]))
+  return out
+}
+
+/** Visit up to `cap` partitions and return how many there were. `visit` gets a live array. */
+function eachPartition(bag: Tile[], cap: number, visit: (p: LSet[]) => void): number {
   const cnt = countsOf(bag)
+  const cur: LSet[] = []
   let found = 0
   const rec = (from: number, lastIdx: number, lastSet: LSet | null): void => {
     if (found >= cap) return
     let i = from
     while (i < cnt.length && cnt[i] === 0) i++
-    if (i === cnt.length) { found++; return }
+    if (i === cnt.length) { found++; visit(cur); return }
     for (const s of setsContaining(cnt, i)) {
       // The smallest label can only START a run — nothing below it remains.
       if (s[0] !== i) continue
       if (i === lastIdx && lastSet && setOrder(s, lastSet) < 0) continue
       apply(cnt, s, -1)
+      cur.push(s)
       rec(i, i, s)
+      cur.pop()
       apply(cnt, s, +1)
       if (found >= cap) return
     }

@@ -25,7 +25,7 @@ import {
 } from './archetypes'
 import type { Drop } from './mixedGoalPlanner'
 import { techniqueLadder, refutationDepth, myopicCascade } from './difficultyProxy'
-import { generatePuzzle, FORCE_TYPES, type ForceType } from './generator'
+import { drawPuzzle, FORCE_TYPES, type ForceType } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => {
@@ -368,8 +368,8 @@ const EXPECT: Partial<Record<ForceType, [string, Difficulty[]]>> = {
 for (const force of FORCE_TYPES) {
   const e = EXPECT[force]
   if (!e) continue
-  const got = e[1].map(d => generatePuzzle(d, force)?.archetypeId ?? 'null')
-  const offTier = generatePuzzle('easy', force)
+  const got = e[1].map(d => drawPuzzle(d, force)?.archetypeId ?? 'null')
+  const offTier = drawPuzzle('easy', force)
   console.log(`  ?forceArchetype=${force.padEnd(20)} ${e[1].join('/')} -> ${got.join(', ')}   easy -> ${offTier ? 'BUILT' : 'null'}`)
   check(`${force}: builds its layer at its tiers and nothing at easy`, got.every(g => g === e[0]) && offTier === null)
 }

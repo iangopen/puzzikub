@@ -30,7 +30,7 @@ import {
   formsValidSetAlone, existsNoRelocationWin, obviousSpots,
 } from './archetypes'
 import { mixedLayoutMoves } from './mixedGoalPlanner'
-import { generatePuzzle } from './generator'
+import { drawPuzzle } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log(`  FAIL  ${label}`) } }
@@ -286,7 +286,7 @@ console.log('\n7. generatePuzzle integration (own band, hidden tag, other bands 
 for (const diff of DIFFS) {
   let composed = 0, decoys = 0, herrings = 0, total = 0, validAll = 0
   for (let i = 0; i < 300; i++) {
-    const p = generatePuzzle(diff); if (!p) continue; total++
+    const p = drawPuzzle(diff); if (!p) continue; total++
     if (p.archetypeId === 'runs-to-groups-composed') {
       composed++
       const all = [...p.grid.flat().filter((t): t is Tile => t !== null), ...p.rack]
