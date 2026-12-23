@@ -124,9 +124,16 @@ function lineCanCover(line: Line, idx: number, remaining: Tile[]): boolean {
         if (isValidRun(fixed) || isValidGroup(fixed)) return true
         continue
       }
-      for (const fill of combinations(remaining, holes)) {
-        const merged = [...fixed, ...fill]
-        if (isValidRun(merged) || isValidGroup(merged)) return true
+      // A run is one colour and a group one number, so only matching spares can
+      // fill the holes. Same verdict as trying every combination, far fewer tried.
+      const { n: num, c: color } = fixed[0]
+      if (fixed.every(t => t.c === color)) {
+        for (const fill of combinations(remaining.filter(t => t.c === color), holes))
+          if (isValidRun([...fixed, ...fill])) return true
+      }
+      if (fixed.every(t => t.n === num)) {
+        for (const fill of combinations(remaining.filter(t => t.n === num), holes))
+          if (isValidGroup([...fixed, ...fill])) return true
       }
     }
   }
