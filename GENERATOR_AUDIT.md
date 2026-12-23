@@ -643,6 +643,10 @@ variant. Nothing player-facing names a variant.
 
 ## 8. Search generator (2026-12-22, branch `search-generator`) — NOT merged, NOT deployed
 
+***Selection was rebuilt the next day: read §9 for what the branch does now.*** §8.1
+and the reasoning in §8.3-8.4 still hold; the tables in 8.2 and the puzzles in 8.6 are
+the "before" half of §9.
+
 An outside audit of `main` at d79e741 found that a fixed three-rule recipe solves
 every shipped puzzle. This session reproduced that, then built a second generator
 that searches for puzzles the recipe cannot solve. It is reachable only through
@@ -804,4 +808,139 @@ par 12 fixedrows 3 score 106.85
      .  2a  3a  4a   .   .   .
   rack 2a 7k 3b 2k
   goal 2b 2a 2k | 12r 12b 12k | 13r 13b 13a 13k | 3b 4b 5b 6b 7b | 9r 9b 9a 9k | 4r 4a 4k | 2r 2a 2k | 3r 3b 3a 3k | 7r 7b 7a 7k | 1r 1b 1a 1k
+```
+
+## 9. Search generator, second pass: selection looks at the board (2026-12-23) — NOT merged, NOT deployed
+
+The careful-player score sees only the bag of tiles. A review of 100 puzzles per tier
+found that the starting board often gave part of the answer away. ***Nobody has tested
+the difficulty of these puzzles. Every number here is a proxy.***
+
+### 9.1 Three new measures (`boardWork` in `difficultyProxy.ts`, table F of the audit)
+
+- **Free rack tile**: added to some starting row it gives exactly a goal set.
+- **Split row**: a starting row whose tiles are not all inside one goal set.
+- **Row combinations**: C(n,0) + ... + C(n,k-1) + C(n,k)/2 for n rows, k of them split.
+
+The review's figures were confirmed first. On 1,000 hard puzzles 88% had a free tile, 58%
+had two or more and 65% needed two or fewer splits (review: 85 / 58 / 68). On 650 extreme
+puzzles 90% had a free tile (review: 93).
+
+### 9.2 Before and after (n = 200 per column)
+
+`npx tsx src/lib/generatorAudit.ts 200 "search" thought`
+
+| | hard before | hard after | extreme before | extreme after |
+|---|---|---|---|---|
+| free rack tiles (tiles:puzzles) | 0:28 1:70 2:102 | **0:200** | 0:19 1:48 2:67 3:64 4:2 | **0:200** |
+| split rows (rows:puzzles) | 0:3 1:32 2:79 3:54 4:24 5:8 | **4:100 5:56 6:31 7:10 8:3** | 0:2 1:16 2:63 3:60 4:37 5:16 6:5 7:1 | **5:80 6:55 7:37 8:17 9:7 10:4** |
+| row combinations p10 / p50 / p90 | 5.5 / 28 / 128 | 109.5 / 191 / 424 | 33.5 / 116 / 319 | 319 / 793 / 2048 |
+| careful player p10 / p50 / p90 | 29.6 / 44.3 / 70.4 | 40.0 / 63.5 / 112.2 | 55.1 / 90.0 / 167.4 | 74.9 / 120.3 / 232.8 |
+| par range | 6-17 | 8-20 | 7-22 | 10-24 |
+| distinct shapes | 200 | 200 | 200 | 200 |
+| generation ms p50 / p95 | 221 / 299 | 306 / 377 | 282 / 381 | 323 / 379 |
+
+The trick still solves 0 of 200 and every puzzle has one partition.
+
+### 9.3 How selection works now
+
+- **`hardestBoard`** chooses rack and board together. It is one exact-cover search over
+  the goal's tiles in which exactly K tiles may stay uncovered; those are the rack. Racks
+  whose remainder cannot be laid out (9 in 10 random ones) are therefore never listed,
+  and *every* rack and board of a goal is compared, not a sample. Branch and bound on
+  the number of split rows. Checked against brute force on 100 searches per harness run.
+  248 of 95,370 extreme searches hit the 50,000-node limit; those still return a
+  real board, but "most split rows" is not proven for them. No hard search did.
+- **`drawGoal`** redraws a set as soon as it allows a second partition, instead of
+  finishing the goal and throwing it away.
+- A survivor costs about 5 ms (hard) and 6 ms (extreme), against 50 and 180 ms in the
+  prototype. **M went from 20 to 60**, so the score rose although the rules got stricter.
+  M is the difficulty lever:
+
+| M | hard: careful p50, gen p95 | extreme: careful p50, gen p95 |
+|---|---|---|
+| 20 | not measured with the final rules | 79.9, 198 ms |
+| **60** | **64.0, 400 ms** | **120.8, 430 ms** |
+| 100 | 73.3, 616 ms | not measured |
+
+  (40-50 puzzles per cell, four processes at once.)
+
+- **The 30% rule stays.** It is not redundant: without it 49 of 100 hard boards had more
+  than two rows already final, and 13 of 80 extreme boards more than three.
+- **Stricter than the brief in one place:** a row that two rack tiles finish together
+  ("4 5 6" with 7 and 8 on the rack) is refused as well. It happened in 0-8% of puzzles, depending on tier and M.
+- Now and then every row has to be split. That is allowed, not aimed at.
+
+### 9.4 Brought over from `generator-uniqueness-tiers`
+
+- **Runs must read ascending on the board** (efa80cc) with `runOrder.verify.ts`.
+  `finishLayouts.verify.ts` was left behind: it needs that branch's cut-run planner.
+- **The `existsNoRelocationWin` memo-key fix** (976de13). It made the search slower and
+  broke the 5 ms red herring budget. That branch relaxed the check to a median; here the
+  cause was removed instead: `lineCanCover` tried every combination of spare tiles, and
+  now tries only those of the right colour or number. Warm build 4.5 -> 1.2 ms (hard;
+  3.1 before the fix), and the same answer on 800 boards, 400 of them with a win.
+- **The sticky rack** (df9511e) with its extra touch suite, forced to chain at medium.
+- That branch's par bands and generator changes were not taken.
+
+**Par under the ascending rule.** An independent route search found a shorter route for
+40 of 80 puzzles (17 hard, 23 extreme), by up to 4 moves, by laying a run out of order.
+All 40 won under the old rule; none wins now. With runs ascending the same search beat par on 0 of
+80. Five longer runs of the planner itself beat par on 0 of 80 here and on 2 of 80 in
+an earlier run, so par is still an upper bound, not a proven minimum.
+
+### 9.5 Open
+
+1. **Play it.** No person has tested whether these are hard, or fun, or only fiddly.
+2. If they are too hard or too easy, change `M` first, then `minSplit`.
+3. **At 100% on a phone**, the rack is always on screen, but on boards of 10 or more rows
+   the last rows sit under it, and Undo / Reset / New below it, until the page is scrolled.
+   At 75% a board of up to 12 rows fits.
+4. The search generator still cannot merge with the tiers branch's par bands.
+
+### 9.6 Three extreme puzzles in full
+
+SPLIT = must be broken. final = already a goal row. keep = stays whole but needs more tiles.
+
+```
+1. par 13, 5 of 9 rows must be split, row combinations 319, careful player 180.4
+  SPLIT     .  2k  3k  4k   .   .   .
+  SPLIT     .  2a  3a  4a   .   .   .
+  final     . 12k 12b 12r 12a   .   .
+  SPLIT     .  5r  5k  5a   .   .   .
+  SPLIT     .  3r  4r  5r  6r   .   .
+  keep      .  6k  6a  6r   .   .   .
+  final     . 12k 12r 12a 12b   .   .
+  final     .  9k  9b  9a  9r   .   .
+  SPLIT     .  2b  3b  4b  5b  6b   .
+           (empty row)
+  rack   7r 6k 3k 7k
+  goal   5r 5b 5a | 9r 9b 9a 9k | 3r 3b 3a 3k | 2b 2a 2k | 12r 12b 12a 12k | 12r 12b 12a 12k | 6r 6b 6a 6k | 4r 4b 4a | 3k 4k 5k 6k 7k | 5r 6r 7r
+2. par 14, 6 of 10 rows must be split, row combinations 743, careful player 96.6
+  SPLIT     .  4r  5r  6r   .   .   .
+  SPLIT     .  8r  9r 10r   .   .   .
+  SPLIT     .  5k  6k  7k   .   .   .
+  final     . 13a 13b 13k 13r   .   .
+  SPLIT     .  4b  4k  4a   .   .   .
+  SPLIT     .  5a  6a  7a   .   .   .
+  keep      . 11r 12r 13r   .   .   .
+  keep      .  5r  6r  7r   .   .   .
+  SPLIT     .  3b  4b  5b  6b  7b   .
+  final     . 11a 11r 11b   .   .   .
+  rack   9r 5k 6k 6b
+  goal   5r 5a 5k | 6r 6b 6a 6k | 5r 6r 7r 8r 9r | 11r 11b 11a | 3b 4b 5b 6b | 7b 7a 7k | 9r 10r 11r 12r 13r | 4r 4b 4a | 13r 13b 13a 13k | 4k 5k 6k
+3. par 15, 5 of 11 rows must be split, row combinations 793, careful player 121.8
+  SPLIT     .  9a 10a 11a   .   .   .
+  keep      .  4r  4k  4b   .   .   .
+  keep      .  1k  1b  1a   .   .   .
+  keep      .  4a  4r  4b   .   .   .
+  keep      .  1r  1k  1a   .   .   .
+  SPLIT     .  1b  2b  3b   .   .   .
+  SPLIT     .  1r  2r  3r   .   .   .
+  keep      .  5b  6b  7b   .   .   .
+  SPLIT     .  9k 10k 11k   .   .   .
+  SPLIT     .  9r 10r 11r   .   .   .
+  final     .  6b  7b  8b  9b 10b   .
+  rack   9b 2a 10b 5r
+  goal   9r 9b 9a 9k | 2r 2b 2a | 6b 7b 8b 9b 10b | 3b 4b 5b 6b 7b | 10r 10b 10a 10k | 1r 1b 1a 1k | 1r 1b 1a 1k | 4r 4b 4a 4k | 3r 4r 5r | 11r 11a 11k
 ```

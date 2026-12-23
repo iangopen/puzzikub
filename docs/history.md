@@ -59,3 +59,18 @@
   (14 against 13). Fixed by sorting the goal sets and tripling the search.
 - The literal trick missed a natural extension (two groups per value) that solved
   about one search puzzle in eight. The generator gates on the stronger rule.
+
+## 2026-12-23 — search generator, second pass (branch `search-generator`)
+- New audit measures: free rack tiles, split rows, row combinations. First sample read
+  low against the review (57% against 68%); 1,000 puzzles settled it at 65%.
+- Replaced "60 random racks per goal" with one exact-cover search that leaves K tiles
+  over. It covers every rack and board in about 1 ms, so M could go from 20 to 60.
+- Expected the 30% shared-row rule to become redundant; measured that it does not. Kept.
+- Ported the ascending-run rule, the memo-key fix and the sticky rack from the tiers branch.
+- `verify-search.mjs` once counted 12 moves for a par of 13: it had measured one puzzle's
+  fit and then played a taller one whose last rows were under the sticky rack. Reproduced
+  on purpose, then fixed by measuring the puzzle that is played.
+- The memo-key fix broke redherring's 5 ms budget. Two guesses (build the key later, drop
+  the neighbour loop) gave nothing and were reverted; the profile pointed at
+  `lineCanCover`, which was fixed without touching the budget.
+- Not merged, not deployed, not played by a person.

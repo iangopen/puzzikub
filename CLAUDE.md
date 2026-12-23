@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-22 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): a second generator that searches for irregular puzzles, reachable only by `?forceArchetype=search`. Needs Ian's play-test.*
+*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. Needs Ian's play-test.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,7 +16,7 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 12 engine harnesses + verify:mobile + verify:library  (~6 min)
+npm run verify        build + lint + 13 engine harnesses + verify:mobile + verify:library  (~6 min)
 npm run verify:full   the same + valueGroupPlanner                                  (~8 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
@@ -394,7 +394,9 @@ export function getNewlyValidCells(prevGrid: Grid, newGrid: Grid): Set<string>
 reading `validator.ts`; this section used to say "either direction", which the
 code has not done for a long time): a tile is valid only if its maximal
 contiguous segment within its own ROW is a valid run or group of length ≥3.
-Vertical adjacency means nothing. Win condition: `rack.length === 0 && validateGrid(grid)` —
+Vertical adjacency means nothing. **On the board a run must read ascending, left to
+right** (`isOrderedRun`, pinned by `runOrder.verify.ts`); `isValidRun` stays order-free
+because the solver and builders reason about bags. Win condition: `rack.length === 0 && validateGrid(grid)` —
 no bag-based fallback, ever.
 
 ### Generator + Archetypes (src/lib/generator.ts, src/lib/archetypes.ts)
@@ -815,12 +817,13 @@ LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
 `scripts/verify-live.mjs`, default URL = the live site). Run it after every
 `npm run deploy`. It is committed on purpose: two sessions lost a throwaway version.
 
-**Search puzzles in a browser — `node scripts/verify-search.mjs`** (16 checks: fit at
-every scale, generation time, one puzzle per tier and device played to a win in par;
+**Search puzzles in a browser — `node scripts/verify-search.mjs`** (19 checks: the link
+opens on hard, rack usable at 100% on a 390px phone without scrolling, fit at every
+scale, generation time, one puzzle per tier and device played to a win in par;
 rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
 
-**Browser checks — `npm run verify:mobile` (120 checks: mobile 42, wide 24,
-touch 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
+**Browser checks — `npm run verify:mobile` (174 checks: mobile 42, wide 24,
+touch 54, touch again on forced chain 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
 PlayScreen/App or index.css.** See "THE BROWSER VERIFICATION RIG".
 
 **Harnesses — run with `npx tsx <path>`. Re-run ALL of them after any
@@ -841,10 +844,12 @@ src/lib/dragIdentity.verify.ts      29
 src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proof,
                                           invariants, replay, pinned par, and
                                           four broken variants that must fail)
-src/lib/searchGenerator.verify.ts    23 per tier (200 puzzles each: valid start, one
+src/lib/runOrder.verify.ts           15   (a run must read ascending on the board)
+src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
                                           solution, trick fails, no win without moving
-                                          a tile, par replayed; one broken puzzle per
-                                          check. Arg `hard` or `extreme` = one tier)
+                                          a tile, no free rack tile, enough split rows,
+                                          par replayed; one broken puzzle per check;
+                                          board search vs brute force. Arg `hard` or `extreme` = one tier)
 src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
                                           run it in the background.
                                           planValueGroupGoal vs its exhaustive
@@ -855,35 +860,36 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
-### 2026-12-22 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
-Numbers, method and three printed puzzles: **`GENERATOR_AUDIT.md` §8**.
-***No score below has been checked against human solvers, and nobody has played these.***
+### 2026-12-23 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
+Numbers, method and printed puzzles: **`GENERATOR_AUDIT.md` §9** (§8 = the first version).
+***No person has tested the difficulty. Every score below is a proxy.***
 
-**Verified (real output):**
-- **The outside audit is right.** `solvedByTrick` (three fixed rules) solves 400 of 400
-  shipped puzzles in every tier. Ignoring row order, value shift, mirroring and colour
-  names, 400 extreme puzzles are 27 shapes on 3 starting boards.
-- **`?forceArchetype=search`** (hard N=8 K=3, extreme N=10 K=4, null elsewhere) draws
-  random goals and keeps the hardest of 20 that have one solution and resist the trick.
-  200 of 200 per tier: trick fails, unique, all shapes different. Careful-player median
-  42.9 hard / 88.1 extreme, against 10.8 / 15.3 shipped. Generation p95 268 / 370 ms.
-- **What players get is unchanged**: no probability band, 600 ordinary puzzles checked.
-- **Par** comes from `setGoalPlanner.ts` and is replayed through the real reducer for
-  every puzzle. It is an upper bound. `MAX_ENUMERATED_DUPLICATES` is still 6.
-- `npm run verify` 17/17; `node scripts/verify-search.mjs` 16/0, including four puzzles
-  played to a win in exactly par (mouse on desktop, touch at 390px).
+**Verified (real output, 200 puzzles per tier):**
+- `?forceArchetype=search` (hard N=8 K=3, extreme N=10 K=4, null elsewhere) opens on
+  hard. The normal starting tier is still easy. No probability band: players never get one.
+- **No free rack tiles, and at least 4 (hard) / 5 (extreme) starting rows must be split.**
+  Before: 86% / 90% of puzzles had a free tile, and most needed 3 or fewer splits.
+- Careful-player median 63.5 / 120.3 (was 44.3 / 90.0), par 8-20 / 10-24, p95 377 / 379 ms,
+  200 of 200 shapes different, trick solves none, one solution each.
+- `hardestBoard` compares EVERY rack and board of a goal in one exact-cover search; it
+  matches brute force. `M` (60) is the difficulty lever, then `minSplit`.
+- Runs must read ascending on the board. Laying a run out of order used to beat par on
+  about half of these puzzles; now such a route does not win.
+- Par is replayed through the real reducer for every puzzle. It is an upper bound.
 
-**Do not loosen:** the generator gates on `solvedByTrick(bag, 2)`, which also lets a value
-with six or more tiles become two groups. The literal rule missed about one in eight.
+**Do not loosen:**
+- The generator gates on `solvedByTrick(bag, 2)`, which also lets a value with six or more
+  tiles become two groups. The literal rule missed about one in eight.
+- `maxShared` (at most 30% of rows already final) is NOT redundant with the split minimum:
+  without it about half of the hard boards broke it.
 
 **Open:**
-- Ian's play-test. Par is only 6-17 because the starting board is close to the solution
-  (about 5 board tiles move). The lever, if that plays too easily, is step c.
-- Merging with `generator-uniqueness-tiers`: its par bands (17-24, 25-32) would refuse
-  search puzzles. `playReducer.ts` and the `partitionCount` fix here are copied from it.
-- On `main` runs win in any order, which beats search par on 27 of 84 puzzles. The tiers
-  branch fixes the rule.
-- At 100% on a 390px phone the rack starts below the fold; 75% fits.
+- Ian's play-test.
+- Merging with `generator-uniqueness-tiers`: its par bands (17-24, 25-32) would refuse most
+  search puzzles. Already copied from it: `playReducer.ts`, the `partitionCount` fix, the
+  ascending rule, the memo-key fix, the sticky rack.
+- At 100% on a phone the rack is always on screen, but on boards of 10+ rows the last rows
+  and the Undo / Reset / New buttons need a page scroll. 75% fits up to 12 rows.
 
 ### 2026-11-11 — repo polish (branch `repo-polish`): merged and deployed
 - **README.md is real**, replacing the Vite template. Every claim was taken from
