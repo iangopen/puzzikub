@@ -6,15 +6,18 @@
  * solves all of them (solvedByTrick in difficultyProxy.ts). This generator draws
  * irregular puzzles and keeps only the ones that recipe fails on:
  *
- *   a. draw a random goal of N valid sets, runs and groups mixed;
- *   b. keep it only if the bag has exactly ONE partition, and the trick fails
- *      (including its two-groups-per-value extension);
- *   c. for random racks of K tiles, find the starting board (a partition of the
- *      other tiles) that shares the fewest sets with the goal, and refuse it if
- *      it shares too many. A few finished rows are wanted: the player has to
- *      work out which rows to leave alone;
- *   d. refuse a rack that is a set by itself and any win without moving a tile;
- *   e. collect M survivors, score each with carefulPlayerCost, keep the hardest.
+ *   a. draw a random goal of N valid sets, runs and groups mixed, whose tiles
+ *      have exactly ONE partition;
+ *   b. refuse it if the trick solves it (including its two-groups-per-value
+ *      extension);
+ *   c. choose the rack and the starting board together (hardestBoard): of ALL
+ *      ways to leave K tiles over and lay the rest out as valid rows, take one
+ *      with the most SPLIT rows, i.e. rows the player has to break. At least
+ *      `minSplit` rows must be split, at most maxShared(N) may be goal rows
+ *      already, and rack tiles alone may not finish any row. Not every row has
+ *      to be split: finding out which ones to leave alone is part of the puzzle;
+ *   d. collect M survivors, score each with carefulPlayerCost, keep the hardest;
+ *   e. refuse a win without moving a tile, and a par that does not replay.
  *
  * The score is a proxy that has NOT been checked against people.
  */
@@ -30,20 +33,21 @@ export interface SearchParams {
   N: number
   /** Tiles on the rack. */
   K: number
+  /** Starting rows the player must break, at least. */
+  minSplit: number
   /** Surviving candidates to score; the hardest one is returned. */
   M: number
 }
 
 /** Hard and extreme only. Every other tier returns null, like the trap layers. */
 export const SEARCH_PARAMS: Partial<Record<Difficulty, SearchParams>> = {
-  hard: { N: 8, K: 3, M: 20 },
-  extreme: { N: 10, K: 4, M: 20 },
+  hard: { N: 8, K: 3, minSplit: 4, M: 60 },
+  extreme: { N: 10, K: 4, minSplit: 5, M: 60 },
 }
 
 const COLORS: Tile['c'][] = ['r', 'b', 'a', 'k']
-const RACKS_PER_GOAL = 60
-/** Nodes per starting-board search. A cut-off search still returns a real board. */
-const START_NODES = 3000
+/** Nodes per board search. A cut-off search still returns a real board. */
+const BOARD_NODES = 50_000
 /** Goals drawn before giving up, so a build always ends. */
 const MAX_GOALS = 60_000
 /** A set never holds more than five tiles: six in a row is also three and three,
@@ -52,24 +56,27 @@ const MAX_GOALS = 60_000
 const MAX_RUN = 5
 const COLS = MAX_RUN + 2
 
-/** Starting rows that may already be goal rows: 30% of N, and at least one. */
+/** Starting rows that may already be goal rows: 30% of N, and at least one. The
+ * split-row minimum does not replace this: without it about half of the hard
+ * boards had three or more finished rows. */
 export const maxShared = (N: number): number => Math.max(1, Math.floor(0.3 * N))
 
 /** Why candidates were refused, since the last reset. Read by the audit. */
 export const searchStats = {
   /** Goals drawn / goals that survived every check. */
-  goals: 0, survivors: 0, racks: 0,
+  goals: 0, survivors: 0,
   // goals refused
-  notUnique: 0, trick: 0, noRack: 0,
-  // racks refused
-  rackAlone: 0, noStart: 0, tooShared: 0, noRelocationWin: 0, relocationBudget: 0,
+  stuck: 0, trick: 0, noBoard: 0,
+  /** Board searches that hit BOARD_NODES, so "most split rows" is not proven. */
+  cutOff: 0,
   // finished puzzles refused
-  parReplay: 0,
+  noRelocationWin: 0, relocationBudget: 0, parReplay: 0,
 }
 export function resetSearchStats(): void {
   for (const k of Object.keys(searchStats) as (keyof typeof searchStats)[]) searchStats[k] = 0
 }
 
+const toTile = (i: number): Tile => makeTile(i >> 2, COLORS[i & 3])
 const int = (n: number): number => Math.floor(Math.random() * n)
 function shuffle<T>(xs: readonly T[]): T[] {
   const a = [...xs]
@@ -77,64 +84,126 @@ function shuffle<T>(xs: readonly T[]): T[] {
   return a
 }
 
-/** N random sets, runs and groups about half each, no tile used more than twice. */
-function drawGoal(N: number): LSet[] {
+/** A random set: a run or a group, about half each. */
+function drawSet(): LSet {
+  if (Math.random() < 0.5) {
+    const len = 3 + int(MAX_RUN - 2)
+    const from = 1 + int(14 - len)
+    const c = int(4)
+    return Array.from({ length: len }, (_, i) => (from + i) * 4 + c)
+  }
+  const v = 1 + int(13)
+  const skip = Math.random() < 0.5 ? int(4) : -1
+  return [0, 1, 2, 3].filter(c => c !== skip).map(c => v * 4 + c)
+}
+
+/**
+ * N random sets, no tile used more than twice, whose tiles have exactly one
+ * partition. A set that would allow a second partition is redrawn at once: more
+ * sets can never repair that, so waiting for the full goal only wastes time.
+ */
+function drawGoal(N: number): LSet[] | null {
   const cnt = new Int8Array(56)
   const out: LSet[] = []
-  while (out.length < N) {
-    let s: LSet
-    if (Math.random() < 0.5) {
-      const len = 3 + int(MAX_RUN - 2)
-      const from = 1 + int(14 - len)
-      const c = int(4)
-      s = Array.from({ length: len }, (_, i) => (from + i) * 4 + c)
-    } else {
-      const v = 1 + int(13)
-      const skip = Math.random() < 0.5 ? int(4) : -1
-      s = [0, 1, 2, 3].filter(c => c !== skip).map(c => v * 4 + c)
-    }
+  for (let tries = 0; out.length < N; tries++) {
+    if (tries > 300) return null
+    const s = drawSet()
     if (s.some(i => cnt[i] >= 2)) continue
+    if (partitionCount([...out, s].flat().map(toTile), 2) !== 1) continue
     for (const i of s) cnt[i]++
     out.push(s)
   }
   return out
 }
 
+interface Start { sets: LSet[]; rack: LSet; split: number }
+
 /**
- * The partition of `cnt` into valid sets that has the fewest sets in common with
- * `goal`, or null if there is none. Branch and bound on the shared count;
- * candidate order is random so ties are not always broken the same way.
+ * Rack and starting board for a goal: of all ways to leave K tiles over and
+ * partition the rest into valid rows, one with the most split rows, or null if
+ * none has `minSplit` of them. Refused: more than maxShared goal rows, a rack
+ * that is a set by itself, and a FREE rack tile, i.e. one that turns a standing
+ * row into a goal set. Two rack tiles that finish a row together are refused for
+ * the same reason.
+ *
+ * This is one exact-cover search with K tiles allowed to stay uncovered, so
+ * racks that leave an impossible remainder (about 9 in 10 random ones) are never
+ * listed. Branch and bound on the split count; candidates are tried in random
+ * order, so ties are broken at random.
  */
-function leastSharedStart(cnt: Int8Array, goal: LSet[]): { sets: LSet[]; shared: number } | null {
-  const left = new Map<string, number>() // goal sets not matched yet
-  for (const s of goal) left.set(s.join(), (left.get(s.join()) ?? 0) + 1)
-  const cur: LSet[] = []
-  let best: LSet[] | null = null
-  let bestShared = Infinity
+export function hardestBoard(goal: LSet[], K: number, minSplit: number): Start | null {
+  const cnt = countsOf(goal.flat().map(toTile))
+  /** Rows that could stand on the board, by smallest label. */
+  interface Row { labels: LSet; split: boolean; final: boolean; /** What each goal set around it still lacks. */ gaps: LSet[]; order: number }
+  const byFirst: Row[][] = Array.from(cnt, (n, i) => n === 0 ? [] : setsContaining(cnt, i)
+    .filter(s => s[0] === i && s.length <= MAX_RUN)
+    .sort(setOrder)
+    .map((labels, order) => {
+      const homes = goal.filter(g => labels.every(x => g.includes(x)))
+      const gaps = homes.map(g => g.filter(x => !labels.includes(x)))
+      return { labels, split: homes.length === 0, final: gaps.some(g => g.length === 0), gaps: gaps.filter(g => g.length > 0), order }
+    }))
+  for (let i = 0; i < byFirst.length; i++) byFirst[i] = shuffle(byFirst[i])
+
+  const cur: Row[] = []
+  const rack: LSet = []
+  const onRack = new Int8Array(cnt.length)
+  const maxFinal = maxShared(goal.length)
+  let best: Start | null = null
   let nodes = 0
-  const rec = (from: number, shared: number, lastIdx: number, last: LSet | null): void => {
+  /** Rack tiles alone would turn this row into a goal set. */
+  const free = (row: Row): boolean => {
+    gaps: for (const gap of row.gaps) {
+      for (const x of gap) if (onRack[x] === 0) continue gaps
+      return true
+    }
+    return false
+  }
+  const canPlace = (row: Row): boolean => {
+    for (const x of row.labels) if (cnt[x] === 0) return false
+    return !free(row)
+  }
+  const add = (labels: LSet, d: 1 | -1): void => { for (const x of labels) cnt[x] += d }
+  const leaveOver = (i: number, left: number, split: number, final: number): void => {
+    cnt[i]--
+    rack.push(i)
+    onRack[i]++
+    rec(i, left - 1, split, final, i, Infinity) // the other copy can only follow it
+    onRack[i]--
+    rack.pop()
+    cnt[i]++
+  }
+  /** Covers the smallest label left. `left` counts tiles not yet placed, `final`
+   * rows that are goal rows already. After one copy of label `last`, the other may
+   * only take a row from `minOrder` on, so {A,B} is not tried again as {B,A}. */
+  const rec = (from: number, left: number, split: number, final: number, last: number, minOrder: number): void => {
     let i = from
     while (i < cnt.length && cnt[i] === 0) i++
-    if (i === cnt.length) { best = [...cur]; bestShared = shared; return }
-    for (const s of shuffle(setsContaining(cnt, i))) {
-      if (s[0] !== i || s.length > MAX_RUN) continue
-      if (i === lastIdx && last && setOrder(s, last) < 0) continue // {A,B} = {B,A}
-      if (++nodes > START_NODES) return
-      const key = s.join()
-      const hit = (left.get(key) ?? 0) > 0
-      if (shared + (hit ? 1 : 0) >= bestShared) continue
-      for (const x of s) cnt[x]--
-      if (hit) left.set(key, left.get(key)! - 1)
-      cur.push(s)
-      rec(i, shared + (hit ? 1 : 0), i, s)
-      cur.pop()
-      if (hit) left.set(key, left.get(key)! + 1)
-      for (const x of s) cnt[x]++
-      if (bestShared === 0) return
+    const need = best ? best.split + 1 : minSplit
+    if (i === cnt.length) {
+      if (rack.length === K && split >= need && !cur.some(free) && !formsValidSetAlone(rack.map(toTile)))
+        best = { sets: cur.map(r => r.labels), rack: [...rack], split }
+      return
     }
+    const over = K - rack.length
+    if (split + Math.floor((left - over) / 3) < need || ++nodes > BOARD_NODES) return
+    const order = i === last ? minOrder : 0
+    // Leaving a tile over is tried first at the rate that spreads the rack evenly.
+    const early = over > 0 && Math.random() < over / left
+    if (early) leaveOver(i, left, split, final)
+    for (const row of byFirst[i]) {
+      if (row.order < order || (row.final && final === maxFinal) || !canPlace(row)) continue
+      add(row.labels, -1)
+      cur.push(row)
+      rec(i, left - row.labels.length, split + (row.split ? 1 : 0), final + (row.final ? 1 : 0), i, row.order)
+      cur.pop()
+      add(row.labels, 1)
+    }
+    if (over > 0 && !early) leaveOver(i, left, split, final)
   }
-  rec(4, 0, -1, null)
-  return best ? { sets: best, shared: bestShared } : null
+  rec(4, goal.flat().length, 0, 0, -1, 0)
+  if (nodes > BOARD_NODES) searchStats.cutOff++
+  return best
 }
 
 export interface SearchBuild {
@@ -147,8 +216,8 @@ export interface SearchBuild {
   goalSets: Tile[][]
   /** A real route to a win in `minMoves` drops. */
   witness: Drop[]
-  /** Starting rows that are already goal rows. */
-  shared: number
+  /** Starting rows the player must break. */
+  split: number
   /** Careful-player score used to pick this puzzle (proxy, not checked on people). */
   score: number
 }
@@ -171,8 +240,6 @@ export function replay(grid: Grid, rack: Tile[], drops: Drop[]): PlayState {
   return state
 }
 
-const toTile = (i: number): Tile => makeTile(i >> 2, COLORS[i & 3])
-
 /** Lay the starting sets one per row from column 1, in random order. */
 function layOut(start: LSet[], rack: LSet, rows: number): { grid: Grid; rack: Tile[] } {
   const copies = new Map<number, number>()
@@ -189,57 +256,46 @@ function layOut(start: LSet[], rack: LSet, rows: number): { grid: Grid; rack: Ti
   return { grid, rack: shuffle(rack).map(mint) }
 }
 
-interface Candidate { goal: LSet[]; grid: Grid; rack: Tile[]; shared: number; score: number }
+interface Candidate { goal: LSet[]; start: Start; score: number }
 
-/** Steps a-d for one random goal: a surviving candidate, or null. */
-function drawCandidate(N: number, K: number): Candidate | null {
+/** Steps a-c for one random goal: a surviving candidate, or null. */
+function drawCandidate({ N, K, minSplit }: SearchParams): Candidate | null {
   searchStats.goals++
   const goal = drawGoal(N)
-  const labels = goal.flat()
-  const bag = labels.map(toTile)
-  if (partitionCount(bag, 2) !== 1) { searchStats.notUnique++; return null }
+  if (!goal) { searchStats.stuck++; return null }
+  const bag = goal.flat().map(toTile)
   if (solvedByTrick(bag, 2)) { searchStats.trick++; return null }
-
-  for (let i = 0; i < RACKS_PER_GOAL; i++) {
-    searchStats.racks++
-    const rackLabels = shuffle(labels).slice(0, K)
-    if (formsValidSetAlone(rackLabels.map(toTile))) { searchStats.rackAlone++; continue }
-    const cnt = countsOf(bag)
-    for (const x of rackLabels) cnt[x]--
-    const start = leastSharedStart(cnt, goal)
-    if (!start) { searchStats.noStart++; continue }
-    if (start.shared > maxShared(N)) { searchStats.tooShared++; continue }
-    const table = layOut(start.sets, rackLabels, Math.max(N, start.sets.length))
-    const search = existsNoRelocationWin(table.grid, table.rack)
-    if (search.win) { searchStats.noRelocationWin++; continue }
-    if (search.exhausted) { searchStats.relocationBudget++; continue }
-    searchStats.survivors++
-    return { goal, ...table, shared: start.shared, score: carefulPlayerCost(bag).mean }
-  }
-  searchStats.noRack++
-  return null
+  const start = hardestBoard(goal, K, minSplit)
+  if (!start) { searchStats.noBoard++; return null }
+  searchStats.survivors++
+  return { goal, start, score: carefulPlayerCost(bag).mean }
 }
 
-export function buildSearchPuzzle({ N, K, M }: SearchParams): SearchBuild | null {
+export function buildSearchPuzzle(params: SearchParams): SearchBuild | null {
   const found: Candidate[] = []
-  for (let i = 0; i < MAX_GOALS && found.length < M; i++) {
-    const c = drawCandidate(N, K)
+  for (let i = 0; i < MAX_GOALS && found.length < params.M; i++) {
+    const c = drawCandidate(params)
     if (c) found.push(c)
   }
-  // Hardest first. The next one is only reached if par cannot be replayed.
+  // Hardest first. The next one is only reached if this one is refused.
   for (const c of found.sort((a, b) => b.score - a.score)) {
+    const { grid, rack } = layOut(c.start.sets, c.start.rack, Math.max(params.N, c.start.sets.length))
+    // Cannot happen while a row must be split; kept because it is the rule that matters most.
+    const easy = existsNoRelocationWin(grid, rack)
+    if (easy.win) { searchStats.noRelocationWin++; continue }
+    if (easy.exhausted) { searchStats.relocationBudget++; continue }
     const goalSets = c.goal.map(s => s.map(toTile))
-    const plan = planSetGoal(c.grid, c.rack, goalSets)
-    const end = plan && replay(c.grid, c.rack, plan.witness)
+    const plan = planSetGoal(grid, rack, goalSets)
+    const end = plan && replay(grid, rack, plan.witness)
     if (!plan || !end?.won || end.moves !== plan.moves) { searchStats.parReplay++; continue }
     return {
-      grid: c.grid,
-      rack: c.rack,
-      allTiles: [...c.grid.flat().filter((t): t is Tile => t !== null), ...c.rack],
+      grid,
+      rack,
+      allTiles: [...grid.flat().filter((t): t is Tile => t !== null), ...rack],
       minMoves: plan.moves,
       goalSets,
       witness: plan.witness,
-      shared: c.shared,
+      split: c.start.split,
       score: c.score,
     }
   }

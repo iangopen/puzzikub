@@ -96,7 +96,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
   if (force === 'search') {
     const s = searchStats
     const of = (n: number, d: number): string => `${n} (${(100 * n / Math.max(1, d)).toFixed(1)}%)`
-    searchRows.push(`| ${label} | ${s.goals} | ${of(s.notUnique, s.goals)} | ${of(s.trick, s.goals)} | ${of(s.noRack, s.goals)} | ${of(s.survivors, s.goals)} | ${s.racks} | ${of(s.rackAlone, s.racks)} | ${of(s.noStart, s.racks)} | ${of(s.tooShared, s.racks)} | ${s.noRelocationWin} | ${s.relocationBudget} | ${s.parReplay} |`)
+    searchRows.push(`| ${label} | ${s.goals} | ${of(s.trick, s.goals)} | ${of(s.noBoard, s.goals)} | ${of(s.survivors, s.goals)} | ${s.stuck} | ${s.cutOff} | ${s.noRelocationWin} | ${s.relocationBudget} | ${s.parReplay} |`)
   }
 
   if (!force) {
@@ -252,8 +252,8 @@ print('F. What the starting board gives away (puzzles with one solution only)', 
 ], tableF)
 if (searchRows.length) {
   console.log('\n### E. Search generator: candidates refused, by reason\n')
-  console.log('| row | goals drawn | not unique | trick solves it | no rack worked | survived | racks tried | rack is a set alone | rest cannot be laid out | shares too many rows | win without moving a tile | that search ran out | par did not replay |')
-  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  console.log('| row | one-solution goals drawn | trick solves it | no rack and board meet the rules | survived | goal draw got stuck | board search cut off | win without moving a tile | that search ran out | par did not replay |')
+  console.log('|---|---|---|---|---|---|---|---|---|---|')
   for (const r of searchRows) console.log(r)
 }
 if (mix.length) {

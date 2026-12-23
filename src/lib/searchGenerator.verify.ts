@@ -6,21 +6,24 @@
  *    each broken puzzle being wrong in exactly the one way that check is for.
  * 2. Then 200 real puzzles per tier, through the real generatePuzzle path or the
  *    same builder: valid start, one solution, trick fails, no win without moving
- *    a board tile, and par reached by playing the witness in the real reducer.
+ *    a board tile, no free rack tile, enough rows to split, and par reached by
+ *    playing the witness in the real reducer.
+ * 3. The board search against brute force: every rack, every board.
+ * 4. Par against longer searches, and against routes that lay runs out of order.
  *
- * The solution count and the no-relocation check are each done twice, once by
- * the function the generator uses and once by an independent method written
- * here, so the generator is not marking its own homework.
+ * Solution count, no-relocation, free tiles and split rows are each done twice,
+ * once by the function the generator or the audit uses and once by an independent
+ * method written here, so the generator is not marking its own homework.
  */
 import { readFileSync } from 'node:fs'
 import { type Grid, type Tile, makeTile } from '../types'
 import { existsNoRelocationWin, formsValidSetAlone } from './archetypes'
-import { partitionCount, shapeSig, solvedByTrick } from './difficultyProxy'
+import { boardWork, idxOf, onePartition, partitionCount, rowSets, shapeSig, solvedByTrick } from './difficultyProxy'
 import { generatePuzzle } from './generator'
-import type { Drop } from './mixedGoalPlanner'
-import { buildSearch, buildSearchPuzzle, maxShared, replay, SEARCH_PARAMS } from './searchGenerator'
+import { mixedLayoutMoves, type Drop } from './mixedGoalPlanner'
+import { buildSearch, buildSearchPuzzle, hardestBoard, maxShared, replay, SEARCH_PARAMS } from './searchGenerator'
 import { planSetGoal } from './setGoalPlanner'
-import { validateGrid } from './validator'
+import { isValidGroup, isValidRun, validateGrid } from './validator'
 
 const ARGS = process.argv.slice(2)
 const PER_TIER = Number(ARGS.find(a => /^\d+$/.test(a)) ?? 200)
@@ -35,7 +38,7 @@ function check(name: string, ok: boolean, detail = ''): void {
 
 // ------------------------------------------------------------- the checks ---
 
-interface Built { grid: Grid; rack: Tile[]; par: number; witness: Drop[] }
+interface Built { grid: Grid; rack: Tile[]; par: number; witness: Drop[]; minSplit: number }
 const bagOf = (p: { grid: Grid; rack: Tile[] }): Tile[] =>
   [...p.grid.flat().filter((t): t is Tile => t !== null), ...p.rack]
 const name = (t: Tile): string => `${t.n}${t.c}`
@@ -107,6 +110,18 @@ function rowsAllSurvive(grid: Grid, solution: string[][]): boolean {
   return rec(0)
 }
 
+/** Rack tiles that complete a standing row to a goal set, for one solution. */
+const freeTiles = (rows: string[][], rack: string[], solution: string[][]): string[] =>
+  rack.filter(x => rows.some(r => solution.some(g => g.length === r.length + 1 && g.includes(x) && !r.includes(x) && r.every(y => g.includes(y)))))
+/** Rows that some set of rack tiles, one or more, completes to a goal set. */
+const finishedFromRack = (rows: string[][], rack: string[], solution: string[][]): number =>
+  rows.filter(r => solution.some(g => g.length > r.length && r.every(y => g.includes(y)) && g.every(y => r.includes(y) || rack.includes(y)))).length
+/** Rows that lie inside no goal set. */
+const rowsToSplit = (rows: string[][], solution: string[][]): number =>
+  rows.filter(r => solution.every(g => r.some(x => !g.includes(x)))).length
+
+const FREE = 'no free rack tile'
+const SPLIT = 'enough starting rows must be split'
 const CHECKS: Record<string, (p: Built) => boolean> = {
   'starting board is valid': p => validateGrid(p.grid),
   'exactly one solution': p => partitionCount(bagOf(p), 2) === 1 && independentSolutions(bagOf(p)).length === 1,
@@ -115,6 +130,10 @@ const CHECKS: Record<string, (p: Built) => boolean> = {
     const s = existsNoRelocationWin(p.grid, p.rack)
     return !s.win && !s.exhausted && !independentSolutions(bagOf(p)).some(sol => rowsAllSurvive(p.grid, sol))
   },
+  [FREE]: p => boardWork(rowSets(p.grid), p.rack.map(idxOf), onePartition(bagOf(p))!).free === 0 &&
+    independentSolutions(bagOf(p)).every(sol => freeTiles(rowsOf(p.grid), p.rack.map(name), sol).length === 0),
+  [SPLIT]: p => boardWork(rowSets(p.grid), p.rack.map(idxOf), onePartition(bagOf(p))!).split >= p.minSplit &&
+    independentSolutions(bagOf(p)).every(sol => rowsToSplit(rowsOf(p.grid), sol) >= p.minSplit),
   'par is reached by replay, and not before': p => {
     const end = replay(p.grid, p.rack, p.witness)
     return end.won && end.rack.length === 0 && end.moves === p.par && p.witness.length === p.par &&
@@ -139,45 +158,53 @@ function table(rows: string[], rackText: string, height = rows.length, cols = 7)
   return { grid, rack: rackText.split(' ').map(mint) }
 }
 const setsOf = (rows: string[]): Tile[][] => rows.map(r => r.split(' ').map(s => makeTile(parseInt(s), s[s.length - 1] as Tile['c'])))
-function planned(t: { grid: Grid; rack: Tile[] }, goal: string[]): Built {
+function planned(t: { grid: Grid; rack: Tile[] }, goal: string[], minSplit = SEARCH_PARAMS.hard!.minSplit): Built {
   const plan = planSetGoal(t.grid, t.rack, setsOf(goal))
   if (!plan) throw new Error('broken-puzzle setup: no plan')
-  return { ...t, par: plan.moves, witness: plan.witness }
+  return { ...t, par: plan.moves, witness: plan.witness, minSplit }
 }
 
 console.log('=== 1. THE CHECKS CAN FAIL: one broken puzzle per check ===')
 // A real search puzzle, fixed here so this section never depends on a random draw.
-const GOOD_ROWS = ['1a 2a 3a 4a', '10k 11k 12k', '2r 2a 2b', '6k 7k 8k 9k', '8b 9b 10b', '4a 5a 6a 7a', '11a 11r 11b', '12a 12r 12b', '6b 6r 6a']
-const GOOD_GOAL = ['2r 2b 2a 2k', '4a 5a 6a 7a', '1a 2a 3a 4a', '12r 12b 12a 12k', '11r 11a 11k', '8b 9b 10b 11b 12b', '6r 6b 6a 6k', '6k 7k 8k 9k 10k']
-const good = planned(table(GOOD_ROWS, '6k 2k 12b'), GOOD_GOAL)
-check('control: the unbroken puzzle passes all five checks', failing(good).length === 0, failing(good).join(', '))
+const GOOD_ROWS = ['4b 5b 6b', '7r 7a 7k', '4r 5r 6r', '10r 10b 10a 10k', '8r 9r 10r', '7r 7b 7k', '7b 8b 9b', '8k 9k 10k']
+const GOOD_RACK = '8k 9a 8r'
+const GOOD_GOAL = ['4b 5b 6b 7b', '7r 7b 7a 7k', '4r 5r 6r 7r 8r', '7k 8k 9k', '10r 10a 10k', '9r 9b 9a', '10r 10b 10k', '8r 8b 8k']
+const good = planned(table(GOOD_ROWS, GOOD_RACK), GOOD_GOAL)
+check(`control: the unbroken puzzle passes all ${CHECK_NAMES.length} checks`, failing(good).length === 0, failing(good).join(', '))
 
 const swapCells = (p: Built, a: [number, number], b: [number, number]): Built => {
   const grid = p.grid.map(r => [...r])
   ;[grid[a[0]][a[1]], grid[b[0]][b[1]]] = [grid[b[0]][b[1]], grid[a[0]][a[1]]]
   return { ...p, grid }
 }
-const invalidStart = swapCells(good, [0, 1], [1, 1]) // 10k 2a 3a 4a / 1a 11k 12k
+const invalidStart = swapCells(good, [0, 1], [1, 1]) // 7r 5b 6b / 4b 7a 7k
 const goalTiles = (p: Built): Tile[][] => GOOD_GOAL.map(r => r.split(' ').map(s => bagOf(p).find(t => name(t) === s)!))
 const invalidPlan = planSetGoal(invalidStart.grid, invalidStart.rack, goalTiles(invalidStart))!
 
 // Rows that are the goal minus the rack tiles: drop the three tiles in and win.
 const fillIn = planned(table(
-  ['2r 2b 2a', '4a 5a 6a 7a', '1a 2a 3a 4a', '12r 12a 12k', '11r 11a 11k', '8b 9b 10b 11b 12b', '6r 6b 6a', '6k 7k 8k 9k 10k'],
-  '2k 12b 6k'), GOOD_GOAL)
+  ['4b 5b 6b', '7r 7b 7a', '4r 5r 6r 7r', '7k 8k 9k', '10r 10a 10k', '9r 9b 9a', '10r 10b 10k', '8r 8b 8k'],
+  '7b 7k 8r'), GOOD_GOAL)
+
+// The good puzzle's tiles again, with another rack and board. First: 7r finishes
+// the row 7b 7a 7k. Second: only three rows have to be broken.
+const freeTile = planned(table(
+  ['4r 5r 6r 7r 8r', '4b 5b 6b', '7b 7a 7k', '7b 8b 9b', '7k 8k 9k 10k', '8r 9r 10r', '10r 10b 10a 10k'], '7r 8k 9a', 8), GOOD_GOAL)
+const fewSplits = planned(table(
+  ['4r 5r 6r 7r', '4b 5b 6b 7b', '7r 8r 9r 10r', '7b 7a 7k', '7k 8k 9k 10k', '8r 8b 8k', '10b 10a 10k'], '10r 9b 9a', 8), GOOD_GOAL)
 
 // A shipped archetype's bag: three runs of five, transposed into five groups.
 const template = planned(table(['3r 4r 5r 6r 7r', '3b 4b 5b 6b 7b', '3a 4a 5a 6a 7a'], '4k 6k', 6),
-  ['3r 3b 3a', '4r 4b 4a 4k', '5r 5b 5a', '6r 6b 6a 6k', '7r 7b 7a'])
+  ['3r 3b 3a', '4r 4b 4a 4k', '5r 5b 5a', '6r 6b 6a 6k', '7r 7b 7a'], 3) // it only has three rows, all split
 
 // The good puzzle plus a 3x3 block (4-5-6 of r, b, k), which reads as three runs
 // or as three groups: two solutions, everything else unchanged.
 const twoAnswers = ((): Built => {
   for (let v = 1; v <= 11; v++) for (const cs of ['rbk', 'rba', 'bak', 'rak']) {
     const block = [...cs].map(c => [v, v + 1, v + 2].map(n => `${n}${c}`).join(' '))
-    const all = [...GOOD_ROWS, ...block, '6k 2k 12b'].join(' ').split(' ')
+    const all = [...GOOD_ROWS, ...block, GOOD_RACK].join(' ').split(' ')
     if (all.some(x => all.filter(y => y === x).length > 2)) continue
-    const p = planned(table([...GOOD_ROWS, ...block], '6k 2k 12b'), [...GOOD_GOAL, ...block])
+    const p = planned(table([...GOOD_ROWS, ...block], GOOD_RACK), [...GOOD_GOAL, ...block])
     if (failing(p).join() === 'exactly one solution') return p
   }
   throw new Error('no two-answer puzzle found')
@@ -186,42 +213,52 @@ const twoAnswers = ((): Built => {
 // Par one too low, with the route cut to match: the last tile is never placed.
 const shortPar: Built = { ...good, par: good.par - 1, witness: good.witness.slice(0, -1) }
 
-const BROKEN: [string, string, Built][] = [
+/** Target check, what is wrong, the puzzle, and other checks that must refuse it too. */
+const BROKEN: [string, string, Built, string[]?][] = [
   ['starting board is valid', 'two tiles swapped between rows', { ...invalidStart, par: invalidPlan.moves, witness: invalidPlan.witness }],
   ['exactly one solution', 'a 3x3 block that is three runs or three groups', twoAnswers],
   ['the three-rule trick fails', 'a shipped-style 3x5 transpose', template],
-  ['no win without moving a board tile', 'the goal with only the rack tiles missing', fillIn],
+  // If no row has to be split, the rack tiles are free and no split row exists, by definition.
+  ['no win without moving a board tile', 'the goal with only the rack tiles missing', fillIn, [FREE, SPLIT]],
+  [FREE, '7r finishes the row 7b 7a 7k', freeTile],
+  [SPLIT, 'three rows to split where four are required', fewSplits],
   ['par is reached by replay, and not before', 'par understated by one', shortPar],
 ]
-for (const [target, how, p] of BROKEN) {
+for (const [target, how, p, also = []] of BROKEN) {
   const f = failing(p)
   console.log(`  broken (${how}) -> refused by: ${f.join(', ') || 'NOTHING'}`)
-  check(`"${target}" refuses it, and it is the only check that does`, f.length === 1 && f[0] === target, f.join(', '))
+  check(`"${target}" refuses it, ${also.length ? `with ${also.map(a => `"${a}"`).join(' and ')}` : 'and it is the only check that does'}`,
+    f.join() === [target, ...also].join(), f.join(', '))
 }
 
 // ------------------------------------------- 2. every generated puzzle ---
 
 for (const diff of DIFFS) {
-  const { N, K } = SEARCH_PARAMS[diff]!
-  console.log(`\n=== 2. ${PER_TIER} search puzzles, ${diff} (N=${N}, K=${K}) ===`)
+  const { N, K, minSplit } = SEARCH_PARAMS[diff]!
+  console.log(`\n=== 2. ${PER_TIER} search puzzles, ${diff} (N=${N}, K=${K}, at least ${minSplit} rows to split) ===`)
   const bad = new Map<string, number>(CHECK_NAMES.map(n => [n, 0]))
-  const other = { size: 0, shared: 0, rackAlone: 0, staggered: 0, ids: 0, goal: 0 }
+  const other = { size: 0, shared: 0, rackAlone: 0, staggered: 0, ids: 0, goal: 0, pair: 0, split: 0 }
   const pars: number[] = []
   const heights: number[] = []
   const shared: number[] = []
+  const splits: number[] = []
   const shapes = new Set<string>()
   let nulls = 0
   for (let i = 0; i < PER_TIER; i++) {
     const b = buildSearch(diff)
     if (!b) { nulls++; continue }
-    for (const n of failing({ grid: b.grid, rack: b.rack, par: b.minMoves, witness: b.witness })) bad.set(n, bad.get(n)! + 1)
+    for (const n of failing({ grid: b.grid, rack: b.rack, par: b.minMoves, witness: b.witness, minSplit })) bad.set(n, bad.get(n)! + 1)
     const bag = bagOf(b)
     const key = (s: string[]): string => [...s].sort().join(' ')
     const goal = b.goalSets.map(s => key(s.map(name)))
-    if (independentSolutions(bag)[0].map(key).sort().join('|') !== [...goal].sort().join('|')) other.goal++
+    const solution = independentSolutions(bag)[0]
+    if (finishedFromRack(rowsOf(b.grid), b.rack.map(name), solution) > 0) other.pair++
+    if (rowsToSplit(rowsOf(b.grid), solution) !== b.split) other.split++
+    splits.push(b.split)
+    if (solution.map(key).sort().join('|') !== [...goal].sort().join('|')) other.goal++
     const rest = [...goal]
     const keep = rowsOf(b.grid).map(key).filter(k => { const j = rest.indexOf(k); if (j >= 0) rest.splice(j, 1); return j >= 0 }).length
-    if (keep !== b.shared || keep > maxShared(N)) other.shared++
+    if (keep > maxShared(N)) other.shared++
     if (b.goalSets.length !== N || b.rack.length !== K) other.size++
     if (formsValidSetAlone(b.rack)) other.rackAlone++
     if (b.grid.some(r => r.some(t => t) && (r[0] !== null || r[1] === null))) other.staggered++
@@ -236,18 +273,126 @@ for (const diff of DIFFS) {
   for (const c of CHECK_NAMES) check(c, n > 0 && bad.get(c) === 0, `${n - bad.get(c)!}/${n}`)
   check('the independent counter finds the same solution the builder aimed at', other.goal === 0)
   check(`${N} goal sets, ${K} rack tiles, at most ${maxShared(N)} starting rows already final`, other.size === 0 && other.shared === 0)
+  check('no row is finished by rack tiles alone, not even by two together', other.pair === 0)
+  check('the builder reports the same number of split rows as the independent count', other.split === 0)
   check('rack is not a set by itself; rows start at column 1; tile ids are unique', other.rackAlone + other.staggered + other.ids === 0)
   check('no two puzzles have the same shape', shapes.size === n, `${shapes.size}/${n}`)
   const span = (xs: number[]): string => { const s = [...xs].sort((a, b) => a - b); return `${s[0]} / ${s[s.length >> 1]} / ${s[s.length - 1]}` }
-  console.log(`  min / median / max: par ${span(pars)}, board rows ${span(heights)}, rows already final ${span(shared)}`)
+  console.log(`  min / median / max: par ${span(pars)}, board rows ${span(heights)}, rows already final ${span(shared)}, rows to split ${span(splits)}`)
 }
 
-// ----------------------------------------------- 3. how good is par? ---
+// ----------------------------------- 3. the board search vs brute force ---
 
-console.log('\n=== 3. par is an upper bound: how often does a longer search beat it? ===')
+console.log('\n=== 3. rack and board search against brute force (5 goal sets, 2 rack tiles) ===')
+{
+  /** Most split rows over EVERY rack and EVERY board that meet the rules, or -1. */
+  const bruteBest = (bag: string[], solution: string[][], K: number): number => {
+    let best = -1
+    const keys = solution.map(s => [...s].sort().join(' '))
+    const tried = new Set<string>()
+    const tile = (s: string, k: number): Tile => makeTile(parseInt(s), s[s.length - 1] as Tile['c'], k)
+    const racks = (from: number, rack: string[]): void => {
+      if (rack.length < K) { for (let i = from; i < bag.length; i++) racks(i + 1, [...rack, bag[i]]); return }
+      const id = [...rack].sort().join(' ')
+      if (tried.has(id)) return
+      tried.add(id)
+      const rest = [...bag]
+      for (const x of rack) rest.splice(rest.indexOf(x), 1)
+      for (const rows of independentSolutions(rest.map(tile))) {
+        if (rows.some(r => r.length > 5) || finishedFromRack(rows, rack, solution) > 0) continue
+        if (rows.filter(r => keys.includes([...r].sort().join(' '))).length > maxShared(solution.length)) continue
+        best = Math.max(best, rowsToSplit(rows, solution))
+      }
+    }
+    racks(0, [])
+    return best
+  }
+  let n = 0
+  let wrong = 0
+  let none = 0
+  for (let i = 0; i < 25; i++) {
+    const b = buildSearchPuzzle({ N: 5, K: 2, minSplit: 1, M: 1 })
+    if (!b) continue
+    const goal = b.goalSets.map(s => s.map(idxOf).sort((x, y) => x - y))
+    const best = bruteBest(b.allTiles.map(name), b.goalSets.map(s => s.map(name)), 2)
+    for (const min of [1, 2, 3, 4]) {
+      n++
+      const got = hardestBoard(goal, 2, min)?.split ?? -1
+      if (got === -1) none++
+      if (got !== (best >= min ? best : -1)) wrong++
+    }
+  }
+  check('it returns the most split rows any rack and board allow, or nothing when brute force finds nothing', n === 100 && wrong === 0 && none > 0 && none < n, `${n} searches, ${none} with no board, ${wrong} wrong`)
+}
+
+// ----------------------------------------------- 4. how good is par? ---
+
+/**
+ * Independent route search: hill-climbs over whole layouts, starting from the
+ * goal layout par came from, and prices each with mixedLayoutMoves. With
+ * `anyOrder` the tiles of a RUN may also trade places, which is how par used to
+ * be beaten ("5 3 4" counted as a finished run).
+ */
+function cheaperRoute(b: { grid: Grid; rack: Tile[]; allTiles: Tile[]; goalSets: Tile[][] }, anyOrder: boolean, steps: number): { moves: number; witness: Drop[] } {
+  const cols = b.grid[0].length
+  const start = planSetGoal(b.grid, b.rack, b.goalSets)!
+  // Read the sets back off the planned layout, left to right.
+  const planned: Grid = b.grid.map(r => r.map(() => null))
+  for (const t of b.allTiles) { const [r, c] = start.goal.get(t.id)!; planned[r][c] = t }
+  interface Spot { row: number; col: number; tiles: Tile[] }
+  let spots: Spot[] = []
+  planned.forEach((r, row) => r.forEach((t, c) => {
+    if (!t) return
+    if (c > 0 && r[c - 1]) spots[spots.length - 1].tiles.push(t)
+    else spots.push({ row, col: c, tiles: [t] })
+  }))
+  const price = (s: Spot[]): ReturnType<typeof mixedLayoutMoves> =>
+    mixedLayoutMoves(b.grid, b.rack, new Map(s.flatMap(x => x.tiles.map((t, i): [string, [number, number]] => [t.id, [x.row, x.col + i]]))))
+  const int = (n: number): number => Math.floor(Math.random() * n)
+  let now = start.moves
+  let best = { moves: start.moves, witness: start.witness }
+  for (let i = 0; i < steps; i++) {
+    const next = spots.map(s => ({ ...s, tiles: [...s.tiles] }))
+    const s = next[int(next.length)]
+    const kind = int(4)
+    if (kind === 0) {
+      if (!anyOrder && s.tiles[0].n !== s.tiles[1].n) continue
+      const [x, y] = [int(s.tiles.length), int(s.tiles.length)]
+      ;[s.tiles[x], s.tiles[y]] = [s.tiles[y], s.tiles[x]]
+    } else if (kind === 1) s.col = int(cols - s.tiles.length + 1)
+    else if (kind === 2) {
+      const o = next[int(next.length)]
+      ;[s.row, o.row] = [o.row, s.row]
+      s.col = int(cols - s.tiles.length + 1)
+    } else { // the two copies of a tile trade places
+      const t = s.tiles[int(s.tiles.length)]
+      const o = next.find(q => q !== s && q.tiles.some(u => name(u) === name(t)))
+      if (!o) continue
+      const [x, y] = [s.tiles.indexOf(t), o.tiles.findIndex(u => name(u) === name(t))]
+      ;[s.tiles[x], o.tiles[y]] = [o.tiles[y], s.tiles[x]]
+    }
+    if (next.some((p, g) => next.some((q, h) => h > g && p.row === q.row && p.col <= q.col + q.tiles.length && q.col <= p.col + p.tiles.length))) continue
+    const res = price(next)
+    if (!res || res.moves > now + (Math.random() < 0.03 ? 1 : 0)) continue
+    spots = next
+    now = res.moves
+    if (res.moves < best.moves) best = { moves: res.moves, witness: res.witness }
+  }
+  return best
+}
+/** The finish rule before 2026-11-15: a run's tiles could stand in any order. */
+const validInAnyOrder = (grid: Grid): boolean => grid.every(row => {
+  const segs: Tile[][] = [[]]
+  for (const t of row) if (t) segs[segs.length - 1].push(t); else segs.push([])
+  return segs.every(s => s.length === 0 || isValidRun(s) || isValidGroup(s))
+})
+
+console.log('\n=== 4. par is an upper bound: how often does a longer search beat it? ===')
 {
   let beaten = 0
   let moved = 0
+  const free = { shorter: 0, wonBefore: 0, winsNow: 0, most: 0 }
+  let independentBeats = 0
   let n = 0
   for (const diff of DIFFS) for (let i = 0; i < 40; i++) {
     const b = buildSearchPuzzle({ ...SEARCH_PARAMS[diff]!, M: 1 })
@@ -258,15 +403,28 @@ console.log('\n=== 3. par is an upper bound: how often does a longer search beat
     let best = Infinity
     for (let seed = 2; seed <= 6; seed++) best = Math.min(best, planSetGoal(b.grid, b.rack, b.goalSets, 120_000, seed)!.moves)
     if (best < b.minMoves) beaten++
+    const loose = cheaperRoute(b, true, 6000)
+    if (loose.moves < b.minMoves) {
+      free.shorter++
+      free.most = Math.max(free.most, b.minMoves - loose.moves)
+      const end = replay(b.grid, b.rack, loose.witness)
+      if (end.rack.length === 0 && validInAnyOrder(end.grid)) free.wonBefore++
+      if (end.won) free.winsNow++
+    }
+    const strict = cheaperRoute(b, false, 6000)
+    if (strict.moves < b.minMoves && replay(b.grid, b.rack, strict.witness).won) independentBeats++
   }
+  console.log(`  runs in any order: ${free.shorter}/${n} puzzles have a shorter route, by up to ${free.most} moves; ${free.wonBefore} of those won under the old finish rule, ${free.winsNow} win now`)
+  check('routes that beat par by laying a run out of order exist, and none of them wins any more', free.wonBefore > 0 && free.winsNow === 0, `${free.winsNow}/${n} beat par`)
+  check('with runs ascending, an independent search beats par on at most 5% of puzzles', independentBeats <= n / 20, `${independentBeats}/${n} beaten`)
   check('par does not depend on the order the goal is listed in', moved === 0, `${moved}/${n} moved`)
   // Not zero by proof, so this is a rate with a ceiling, not an all-or-nothing check.
   check('five longer searches with other seeds beat par on at most 5% of puzzles', n === 40 * DIFFS.length && beaten <= n / 20, `${beaten}/${n} beaten`)
 }
 
-// -------------------------------------------------------------- 4. wiring ---
+// -------------------------------------------------------------- 5. wiring ---
 
-console.log('\n=== 4. wiring ===')
+console.log('\n=== 5. wiring ===')
 for (const diff of ['easy', 'medium'] as const) check(`forcing search at ${diff} returns null`, generatePuzzle(diff, 'search') === null)
 for (const diff of DIFFS) {
   const p = generatePuzzle(diff, 'search')

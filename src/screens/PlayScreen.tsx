@@ -96,7 +96,29 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
   const { drag, startDrag, startDragTouch, updatePos, endDrag } = useDrag()
   const tileStyle = useContext(TileStyleContext)
 
-  const [diff, setDiff] = useState<Difficulty>(savedPuzzle?.diff ?? 'easy')
+  /**
+   * DEV-ONLY: ?forceArchetype=decoy|red-herring|composed|cut-point|
+   * pure-groups-to-runs|pure-runs-to-groups pins every generated puzzle to that
+   * variant. Read once on mount, deliberately has NO UI affordance — a normal
+   * player browsing the page has no way to discover or trigger it. Anything
+   * unrecognised is ignored and generation behaves exactly as it does without
+   * the parameter.
+   *
+   * Each variant is tier-restricted, so the forced build only succeeds on a
+   * difficulty that variant ships at: decoy/red-herring/composed are
+   * hard/extreme only, cut-point is MEDIUM only, and search (searchGenerator.ts)
+   * is hard/extreme only. This screen mounts on 'easy', so reaching a forced
+   * variant means clicking its difficulty. Search is the exception: its link is
+   * the play-test link, so it opens on hard, the first tier it exists at.
+   */
+  const forceType = useMemo(() => {
+    if (typeof window === 'undefined') return undefined
+    const raw = new URLSearchParams(window.location.search).get('forceArchetype')
+    return isForceType(raw) ? raw : undefined
+  }, [])
+
+  const startTier: Difficulty = forceType === 'search' ? 'hard' : 'easy'
+  const [diff, setDiff] = useState<Difficulty>(savedPuzzle?.diff ?? startTier)
   const [currentPuzzle, setCurrentPuzzle] = useState<Puzzle | null>(null)
   const [hoverTarget, setHoverTarget] = useState<
     { to: 'grid'; row: number; col: number } | { to: 'rack' } | null
@@ -184,26 +206,6 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
     }))
   }, [confettiId])
 
-  /**
-   * DEV-ONLY: ?forceArchetype=decoy|red-herring|composed|cut-point|
-   * pure-groups-to-runs|pure-runs-to-groups pins every generated puzzle to that
-   * variant. Read once on mount, deliberately has NO UI affordance — a normal
-   * player browsing the page has no way to discover or trigger it. Anything
-   * unrecognised is ignored and generation behaves exactly as it does without
-   * the parameter.
-   *
-   * Each variant is tier-restricted, so the forced build only succeeds on a
-   * difficulty that variant ships at: decoy/red-herring/composed are
-   * hard/extreme only, cut-point is MEDIUM only, and search (searchGenerator.ts)
-   * is hard/extreme only. Since this screen mounts
-   * on 'easy', reaching a forced variant means clicking its difficulty.
-   */
-  const forceType = useMemo(() => {
-    if (typeof window === 'undefined') return undefined
-    const raw = new URLSearchParams(window.location.search).get('forceArchetype')
-    return isForceType(raw) ? raw : undefined
-  }, [])
-
   const generate = useCallback((d: Difficulty) => {
     onSavedPuzzleCleared?.()
     setGenFailed(false)
@@ -227,7 +229,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
     // change when generation runs (and the generate() path is shared with New).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (savedPuzzle) { loadPuzzle(savedPuzzle); setCurrentPuzzle(savedPuzzle) }
-    else generate('easy')
+    else generate(startTier)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDiff = (d: Difficulty) => { setDiff(d); generate(d) }
