@@ -49,3 +49,13 @@
 - DarkVeil credited after reading the React Bits license (MIT + Commons Clause)
   and ogl's (Unlicense).
 - Lint 8 → 0 and added to `npm run verify`.
+
+## 2026-12-22 — search generator (branch `search-generator`)
+- Reproduced the outside audit (three-rule trick 400/400 in every tier; extreme 27
+  shapes, 3 boards), then added `searchGenerator.ts` behind `?forceArchetype=search`.
+- First par planner passed every replay but was beaten by one move on 11 of 107
+  puzzles by an independent search. Replay proves par is reachable, not that it is low.
+- The browser playthrough found par changing with the order the goal was listed in
+  (14 against 13). Fixed by sorting the goal sets and tripling the search.
+- The literal trick missed a natural extension (two groups per value) that solved
+  about one search puzzle in eight. The generator gates on the stronger rule.

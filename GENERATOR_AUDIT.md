@@ -640,3 +640,168 @@ variant. Nothing player-facing names a variant.
   `pairingMin`, `valueGroupPlanner`, `trapVariants`), and the audit has a
   "builder rejections" column fed by `generationStats` in `generator.ts`.
 - `refutationDepth` was added to `difficultyProxy.ts`.
+
+## 8. Search generator (2026-12-22, branch `search-generator`) — NOT merged, NOT deployed
+
+An outside audit of `main` at d79e741 found that a fixed three-rule recipe solves
+every shipped puzzle. This session reproduced that, then built a second generator
+that searches for puzzles the recipe cannot solve. It is reachable only through
+`?forceArchetype=search` (hard and extreme). Players still get what `main` ships.
+
+***No score here has been checked against human solvers.*** The careful-player score
+is a proxy. Nobody has played these puzzles yet.
+
+### 8.1 The audit result, reproduced
+
+`npx tsx src/lib/generatorAudit.ts 400 "SHIPPED MIX" thought` on the shipped tiers:
+
+| tier | solved by the 3-rule trick | distinct shapes | starting boards | careful player p10 / p50 / p90 |
+|---|---|---|---|---|
+| easy | 400/400 | 5 | 2 | 3.3 / 9.0 / 12.5 |
+| medium | 400/400 | 35 | 7 | 0.0 / 15.8 / 26.4 |
+| hard | 400/400 | 14 | 4 | 4.4 / 10.5 / 45.6 |
+| extreme | 400/400 | 27 | 3 | 6.7 / 15.0 / 45.6 |
+
+Extreme matches the audit exactly (27 shapes, 3 boards). Every forced archetype is
+also 100%. The old "distinct structural" column reads 105-121 per 200 for the same
+hard and extreme puzzles, because it counts row order as variety.
+
+New in `difficultyProxy.ts`:
+- **`solvedByTrick(bag)`**: (1) if every colour splits into runs, do that; (2)
+  otherwise every value becomes one full group; (3) a tile whose value cannot
+  form a group first goes into a 3-tile run, trying every such run, at most 4 in
+  total. Checked against a brute-force version on 11,100 verdicts: 0 disagreements.
+- **`carefulPlayerCost(bag)`**: works on the tile with the fewest sets it could
+  join, backs out as soon as any tile has none; the score is commitments undone.
+- **`shapeSig(grid, rack)`**: ignores row order, value shift, 1-13 mirroring and
+  colour names.
+
+### 8.2 Shipped next to search (n = 200 per row, same command, four processes at once)
+
+| row | trick solves | trick, two groups per value | one partition | shapes | starting boards | careful player p10 / p50 / p90 | par | gen ms p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| SHIPPED MIX / hard | 100% | 100% | 72% | 14 | 4 | 4.3 / 10.8 / 44.5 | 17-24 | 2.6 / 18.6 |
+| search / hard | 0% | 0% | 100% | 200 | 200 | 29.4 / 42.9 / 74.2 | 6-14 | 207.8 / 267.5 |
+| SHIPPED MIX / extreme | 100% | 100% | 87% | 25 | 3 | 6.5 / 15.3 / 23.0 | 21-32 | 3.9 / 32.9 |
+| search / extreme | 0% | 0% | 100% | 200 | 200 | 57.5 / 88.1 / 182.1 | 7-17 | 287.1 / 370.2 |
+
+Prototype figures for comparison: 80 at N=10 / K=4 and 47 at N=8 / K=3. p95 is under
+1 s, so M stayed at 20. In headless Chrome the slowest of 10 builds was 313 ms.
+
+Candidates refused, by reason (the same 200 puzzles per tier):
+
+| | hard | extreme |
+|---|---|---|
+| goals drawn | 454,150 | 837,215 |
+| more than one partition | 371,239 (81.7%) | 778,764 (93.0%) |
+| the trick solves it | 9,597 (2.1%) | 5,577 (0.7%) |
+| none of 60 racks worked | 69,314 (15.3%) | 48,874 (5.8%) |
+| **survived** | 4,000 (0.9%) | 4,000 (0.5%) |
+| racks tried | 4,260,445 | 3,038,772 |
+| rack is a set by itself | 51,498 (1.2%) | 106,252 (3.5%) |
+| the other tiles cannot be laid out | 3,834,758 (90.0%) | 2,807,848 (92.4%) |
+| more than 30% of rows already final | 370,189 (8.7%) | 120,672 (4.0%) |
+| win without moving a tile / search ran out | 0 / 0 | 0 / 0 |
+| par did not replay | 0 | 0 |
+
+The no-relocation gate refuses nothing because it cannot: with at most 2 of 8 (3 of
+10) rows final, at least 6 (7) rows must change, and K rack tiles can only change K
+rows. It still runs on every candidate.
+
+### 8.3 Decisions that go beyond the brief
+
+- **The gate is stricter than the audit's trick.** With duplicates, a value can hold
+  six to eight tiles, and someone who knows the recipe would make two groups of it.
+  That extension solved 17 of 173 hard and 16 of 118 extreme search puzzles that
+  passed the literal rule, so the generator refuses those too. The audit column
+  still reports the literal rule.
+- **Runs of six or more never appear**, in the goal or on the starting board. In a
+  goal they would break uniqueness (six is also three and three). On the board it
+  keeps every board 7 columns wide.
+- **The first rack that passes is used**, not the best of 60.
+- `partitionCount` had a bug on bags with duplicate tiles. The fix, and
+  `playReducer.ts`, are copied from `generator-uniqueness-tiers`.
+
+### 8.4 Par
+
+`setGoalPlanner.ts`. Fixed tiles are maximised exactly (a DP over rows and subsets
+of goal sets; duplicates do not matter, because a cell is fixed by its label).
+Cycles are added by a seeded annealing search. The route is then replayed through
+`playReducer`, the reducer the app uses, and a puzzle whose replay does not win in
+exactly par is refused. `MAX_ENUMERATED_DUPLICATES` is unchanged.
+
+Par is an upper bound. The first version of the planner was beaten by one move on 11
+of 107 puzzles by an independent annealing search; the browser playthrough later
+caught a second case, where listing the goal in another order gave 13 instead of 14.
+Both are fixed: the planner now takes 120,000 steps, sorts its goal sets, and missed
+the best known route on 3 of 870 puzzles, by one move.
+The independent search did not beat the finished planner on any of 94 puzzles.
+
+That is with runs laid ascending. `main` still accepts a run in any order ("5 3 4"
+wins), and a player who uses that can beat par: 27 of 84 puzzles, by up to 4 moves.
+
+### 8.5 What is open
+
+1. **Play it.** Whether these feel hard, or only fiddly, is not known.
+2. **Par is low (6-17, against 17-32 shipped), because the starting board is close
+   to the solution.** Only about 5 board tiles have to move at the median. The rule
+   in the brief limits whole finished rows; a row that needs one tile swapped counts
+   as changed. A version of the careful player that prefers sets resembling the rows
+   on the board did not find these puzzles much easier (median 43.5 against 48.4
+   undos at hard, 79.3 against 87.3 at extreme), so the board does not give the
+   answer away to that solver. A person may still find a 5-move answer by fiddling.
+   If so, the lever is step c: prefer starting boards with a higher par.
+3. **It cannot merge with `generator-uniqueness-tiers` as is.** That branch refuses
+   any puzzle whose par is outside 17-24 (hard) or 25-32 (extreme). Every search
+   puzzle in the table above is below its band (one hard puzzle in the harness run
+   reached 17). Search would need its own band, or to skip that check.
+4. **On `main` a run may be laid in any order**, which can beat par (8.4). The tiers
+   branch fixes that rule, and par already assumes ascending runs.
+5. **At 100% on a 390px phone the rack starts below the fold** (it ends at 856-920px
+   of 844) and the board pans 40px sideways. At 75% everything measured fitted. The
+   sticky rack that would solve this is on the tiers branch.
+
+### 8.6 Three extreme puzzles in full
+
+```
+par 8 fixedrows 3 score 51.1
+     .  7k  8k  9k 10k   .   .
+     .  6b  6k  6r  6a   .   .
+     .  8b  8r  8k  8a   .   .
+     .  3a  3r  3b   .   .   .
+     .  8b  9b 10b   .   .   .
+     . 10b 11b 12b 13b   .   .
+     . 13k 13b 13a 13r   .   .
+     .  2b  2r  2k   .   .   .
+     . 10k 10r 10a   .   .   .
+     .  2k  2b  2a   .   .   .
+  rack 2a 3k 6k 8a
+  goal 6r 6b 6a 6k | 13r 13b 13a 13k | 8b 8a 8k | 6k 7k 8k 9k 10k | 10r 10b 10a 10k | 2r 2b 2a 2k | 3r 3b 3a 3k | 2b 2a 2k | 8r 8b 8a | 9b 10b 11b 12b 13b
+par 10 fixedrows 2 score 91.575
+     .  6r  7r  8r   .   .   .
+     .  1b  1a  1k   .   .   .
+     .  7b  8b  9b   .   .   .
+     .  8k  8r  8a  8b   .   .
+     .  4r  5r  6r   .   .   .
+     .  4b  5b  6b   .   .   .
+     . 10a 10r 10b   .   .   .
+     . 11a 11r 11k 11b   .   .
+     . 10k 10a 10b   .   .   .
+     .  4k  5k  6k   .   .   .
+     . 11a 12a 13a   .   .   .
+  rack 11b 5r 1r 5a
+  goal 7b 8b 9b 10b 11b | 6r 6b 6k | 10a 11a 12a 13a | 4r 4b 4k | 5r 5b 5a 5k | 5r 6r 7r 8r | 8r 8b 8a 8k | 11r 11b 11a 11k | 1r 1b 1a 1k | 10r 10b 10a 10k
+par 12 fixedrows 3 score 106.85
+     .  2b  3b  4b   .   .   .
+     .  1r  1a  1b   .   .   .
+     .  2r  3r  4r   .   .   .
+     .  7r  7b  7a   .   .   .
+     .  9r  9b  9k  9a   .   .
+     . 13r 13k 13a 13b   .   .
+     .  1k  2k  3k  4k   .   .
+     . 12r 12b 12k   .   .   .
+     .  5b  6b  7b   .   .   .
+     .  2a  3a  4a   .   .   .
+  rack 2a 7k 3b 2k
+  goal 2b 2a 2k | 12r 12b 12k | 13r 13b 13a 13k | 3b 4b 5b 6b 7b | 9r 9b 9a 9k | 4r 4a 4k | 2r 2a 2k | 3r 3b 3a 3k | 7r 7b 7a 7k | 1r 1b 1a 1k
+```

@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-11-11 — repo polish: real README + screenshots, DarkVeil credited, lint at 0 and part of `npm run verify`; merged and deployed.*
+*Last updated: 2026-12-22 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): a second generator that searches for irregular puzzles, reachable only by `?forceArchetype=search`. Needs Ian's play-test.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,7 +16,7 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 11 engine harnesses + verify:mobile + verify:library  (~6 min)
+npm run verify        build + lint + 12 engine harnesses + verify:mobile + verify:library  (~6 min)
 npm run verify:full   the same + valueGroupPlanner                                  (~8 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
@@ -801,8 +801,12 @@ src/lib/generator.ts      routes generatePuzzle(diff) to archetype builder(s)
 src/lib/difficultyProxy.ts   non-par difficulty proxies (solution count, technique
                              ladder, ...) + partitionCount, used by the
                              runs-to-groups uniqueness gate
-src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter]` —
-                             the tables in GENERATOR_AUDIT.md (~10 min unfiltered)
+src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter] [thought]` —
+                             the tables in GENERATOR_AUDIT.md (~10 min unfiltered).
+                             `thought` prints only trick %, shapes, careful player
+src/lib/searchGenerator.ts   the SEARCH generator (dev flag only, hard + extreme)
+src/lib/setGoalPlanner.ts    par for any list of goal sets, any number of duplicates
+src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
 ```
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
@@ -810,6 +814,10 @@ LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
 **Deployed-site smoke test — `npm run verify:live [url]`** (14 checks,
 `scripts/verify-live.mjs`, default URL = the live site). Run it after every
 `npm run deploy`. It is committed on purpose: two sessions lost a throwaway version.
+
+**Search puzzles in a browser — `node scripts/verify-search.mjs`** (16 checks: fit at
+every scale, generation time, one puzzle per tier and device played to a win in par;
+rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
 
 **Browser checks — `npm run verify:mobile` (120 checks: mobile 42, wide 24,
 touch 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
@@ -833,6 +841,10 @@ src/lib/dragIdentity.verify.ts      29
 src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proof,
                                           invariants, replay, pinned par, and
                                           four broken variants that must fail)
+src/lib/searchGenerator.verify.ts    23 per tier (200 puzzles each: valid start, one
+                                          solution, trick fails, no win without moving
+                                          a tile, par replayed; one broken puzzle per
+                                          check. Arg `hard` or `extreme` = one tier)
 src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
                                           run it in the background.
                                           planValueGroupGoal vs its exhaustive
@@ -843,6 +855,36 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-22 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
+Numbers, method and three printed puzzles: **`GENERATOR_AUDIT.md` §8**.
+***No score below has been checked against human solvers, and nobody has played these.***
+
+**Verified (real output):**
+- **The outside audit is right.** `solvedByTrick` (three fixed rules) solves 400 of 400
+  shipped puzzles in every tier. Ignoring row order, value shift, mirroring and colour
+  names, 400 extreme puzzles are 27 shapes on 3 starting boards.
+- **`?forceArchetype=search`** (hard N=8 K=3, extreme N=10 K=4, null elsewhere) draws
+  random goals and keeps the hardest of 20 that have one solution and resist the trick.
+  200 of 200 per tier: trick fails, unique, all shapes different. Careful-player median
+  42.9 hard / 88.1 extreme, against 10.8 / 15.3 shipped. Generation p95 268 / 370 ms.
+- **What players get is unchanged**: no probability band, 600 ordinary puzzles checked.
+- **Par** comes from `setGoalPlanner.ts` and is replayed through the real reducer for
+  every puzzle. It is an upper bound. `MAX_ENUMERATED_DUPLICATES` is still 6.
+- `npm run verify` 17/17; `node scripts/verify-search.mjs` 16/0, including four puzzles
+  played to a win in exactly par (mouse on desktop, touch at 390px).
+
+**Do not loosen:** the generator gates on `solvedByTrick(bag, 2)`, which also lets a value
+with six or more tiles become two groups. The literal rule missed about one in eight.
+
+**Open:**
+- Ian's play-test. Par is only 6-17 because the starting board is close to the solution
+  (about 5 board tiles move). The lever, if that plays too easily, is step c.
+- Merging with `generator-uniqueness-tiers`: its par bands (17-24, 25-32) would refuse
+  search puzzles. `playReducer.ts` and the `partitionCount` fix here are copied from it.
+- On `main` runs win in any order, which beats search par on 27 of 84 puzzles. The tiers
+  branch fixes the rule.
+- At 100% on a 390px phone the rack starts below the fold; 75% fits.
+
 ### 2026-11-11 — repo polish (branch `repo-polish`): merged and deployed
 - **README.md is real**, replacing the Vite template. Every claim was taken from
   the repo. Its quick-start was run literally in a fresh clone: install, build,

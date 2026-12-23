@@ -16,9 +16,13 @@
  *     colour orders and copy pairings. The best layout seen is kept, so it can
  *     only improve on step 1.
  *
+ * 120,000 steps (about 45 ms) missed the best known route on 3 of 870 puzzles,
+ * each time by one move; 40,000 steps missed 11.
+ *
  * Step 2 is a heuristic, so the result is an UPPER BOUND on the cheapest win.
  * Callers must replay `witness` through the real reducer (searchGenerator does).
- * Runs are always laid ascending. Deterministic: same input, same answer.
+ * Runs are always laid ascending. Deterministic, and independent of the order the
+ * goal sets are listed in: one puzzle has one par.
  */
 import type { Tile, Grid } from '../types'
 import { mixedLayoutMoves, type MoveResult } from './mixedGoalPlanner'
@@ -49,13 +53,14 @@ interface Spot { row: number; col: number; order: number[] }
  * Plan a cheap route from (grid, rack) to a board holding exactly `goalSets`.
  * Returns null if the sets do not use exactly the tiles on the table or do not fit.
  */
-export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps = 40_000, seed = 1): SetGoalPlan | null {
+export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps = 120_000, seed = 1): SetGoalPlan | null {
   const rows = grid.length
   const cols = grid[0]?.length ?? 0
   const S = goalSets.length
   if (S === 0 || S > 14 || rows === 0) return null
-  const isRun = goalSets.map(s => s[0].n !== s[1].n)
-  const sets = goalSets.map((s, g) => (isRun[g] ? [...s].sort((a, b) => a.n - b.n) : [...s]).map(label))
+  // Labels ascend with value, so a sorted run is an ascending run.
+  const sets = goalSets.map(s => s.map(label).sort((a, b) => a - b)).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a.length - b.length || a[2] - b[2])
+  const isRun = sets.map(s => s[0] >> 2 !== s[1] >> 2)
 
   // ---- the table as labels ----
   const at = new Int16Array(rows * cols).fill(-1) // label on each cell

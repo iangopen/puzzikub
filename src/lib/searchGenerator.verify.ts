@@ -247,17 +247,21 @@ for (const diff of DIFFS) {
 console.log('\n=== 3. par is an upper bound: how often does a longer search beat it? ===')
 {
   let beaten = 0
+  let moved = 0
   let n = 0
   for (const diff of DIFFS) for (let i = 0; i < 40; i++) {
     const b = buildSearchPuzzle({ ...SEARCH_PARAMS[diff]!, M: 1 })
     if (!b) continue
     n++
+    const relisted = [...b.goalSets].reverse().map(s => [...s].reverse())
+    if (planSetGoal(b.grid, b.rack, relisted)!.moves !== b.minMoves) moved++
     let best = Infinity
-    for (let seed = 2; seed <= 6; seed++) best = Math.min(best, planSetGoal(b.grid, b.rack, b.goalSets, 100_000, seed)!.moves)
+    for (let seed = 2; seed <= 6; seed++) best = Math.min(best, planSetGoal(b.grid, b.rack, b.goalSets, 120_000, seed)!.moves)
     if (best < b.minMoves) beaten++
   }
+  check('par does not depend on the order the goal is listed in', moved === 0, `${moved}/${n} moved`)
   // Not zero by proof, so this is a rate with a ceiling, not an all-or-nothing check.
-  check('five longer searches with other seeds beat par on at most 10% of puzzles', n === 40 * DIFFS.length && beaten <= n / 10, `${beaten}/${n} beaten`)
+  check('five longer searches with other seeds beat par on at most 5% of puzzles', n === 40 * DIFFS.length && beaten <= n / 20, `${beaten}/${n} beaten`)
 }
 
 // -------------------------------------------------------------- 4. wiring ---
