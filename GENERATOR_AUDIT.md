@@ -1027,3 +1027,53 @@ that archetype is still sometimes one move off.
 | search extreme | 279 / 327 | 657 / 719 |
 
 In headless Chrome with the CPU slowed 4x, the median is 0.9 s at easy and 1.7 s at extreme.
+
+## 11. Play-tests (2026-12-23, branch `search-generator`)
+
+### 11.1 Round 1: ONE player (Ian), 12 puzzles, all solved
+
+***One person, twelve puzzles: a hint, not a result.*** Summary figures only, as reported;
+the exported JSON was not available when this was written.
+
+| | search (8) | shipped extreme (4) |
+|---|---|---|
+| median time | 102 s | 34 s |
+| difficulty, 1-5 | 3.1 | 2.3 |
+| fun, 1-5 | 3.1 | 2.3 |
+
+- No search puzzle took more than about 3 minutes.
+- Search extreme (median 102 s, difficulty 3.0) was no harder than search hard (111 s, 3.25).
+- Rank correlation with solving time over the 8 search puzzles: careful player 0.33, split
+  rows 0.00, row combinations 0.15. **None of the scores is known to measure difficulty.**
+- Ian got faster as the test went on, and one puzzle with par 8 took 108 moves.
+
+### 11.2 Round 2: puzzles that differ on purpose
+
+| group | settings | what it asks |
+|---|---|---|
+| baseline | N=10, K=4, at least 5 split rows, best of 60 | today's extreme, for comparison |
+| big | N=14, K=6, at least 7 split rows, best of 60 | does size make it hard, or only long? |
+| top score | baseline, best of 2,000 | does the careful-player score mean anything? |
+| big rack | baseline with K=7 | does having more tiles to place matter? |
+
+The ten stored puzzles. The careful-player score is the mean of 1,000 fresh runs; the search
+picks by 40, and the best of 2,000 noisy scores is partly luck.
+
+| group | tiles | rows | rack | split rows | careful player | par |
+|---|---|---|---|---|---|---|
+| baseline | 36 | 10 | 4 | 5 | 80.9 | 10 |
+| baseline | 39 | 10 | 4 | 6 | 217.3 | 14 |
+| baseline | 35 | 10 | 4 | 5 | 109.7 | 12 |
+| big | 52 | 13 | 6 | 8 | 255.4 | 17 |
+| big | 49 | 13 | 6 | 9 | 212.1 | 22 |
+| big | 50 | 11 | 6 | 8 | 1080.8 | 19 |
+| top score | 39 | 11 | 4 | 5 | 537.2 | 18 |
+| top score | 40 | 10 | 4 | 5 | 320.6 | 14 |
+| big rack | 42 | 10 | 7 | 5 | 69.9 | 22 |
+| big rack | 33 | 8 | 7 | 5 | 114.2 | 14 |
+
+**Reading the results.** Bigger puzzles also score higher, so "big" and "top score" are not
+independent: one big puzzle has the highest score of all. Compare time and ratings with the
+score of each puzzle, not only group with group. Round 1 measured the score with 40 runs, so
+its scores are noisier. With two or three puzzles per group only a large effect can show.
+`secondsToFirstMove` and `moveSeconds` tell thinking apart from moving tiles about.

@@ -1,12 +1,15 @@
 /**
- * `node scripts/verify-playtest.mjs [desktop|phone]` — the play-test mode
- * (?playtest=1) in a real browser, with a mouse at 1280x860 and by touch at
- * 390x844. No argument = both, side by side.
+ * `node scripts/verify-playtest.mjs [desktop|phone|round2]` — the play-test mode in a
+ * real browser: ?playtest=1 with a mouse at 1280x860 and by touch at 390x844, and
+ * ?playtest=2 with a mouse. No argument = all three, side by side.
  *
  * Solves one puzzle (after an undo and a reset), gives up on one, leaves a third
  * half-way with the tab hidden for a while, refreshes, then copies the results.
  * At every step before a puzzle is rated, the text AND the HTML of the page are
  * searched for its source, tier and par. The desktop run also finishes all twelve.
+ *
+ * round2 plays TEST puzzles it draws itself. Of the stored ones it prints and
+ * photographs nothing, because whoever runs this may be about to play them.
  *
  * SHOTS=<dir> saves screenshots, EXPORT=<file> saves the copied JSON.
  */
@@ -16,10 +19,11 @@ import { fileURLToPath } from 'node:url'
 import { launch, sleep } from './lib/cdp.mjs'
 import { Checks, startServer, clickButton } from './lib/app.mjs'
 
-const KEY = 'puzzikub_playtest'
+const KEY = process.argv[2] === 'round2' ? 'puzzikub_playtest2' : 'puzzikub_playtest'
 const VIEWS = {
   desktop: { width: 1280, height: 860 },
   phone: { width: 390, height: 844, mobile: true, touch: true, dpr: 2 },
+  round2: { width: 1280, height: 860 },
 }
 
 const session = page => page.eval(k => JSON.parse(localStorage.getItem(k)), KEY)
@@ -42,7 +46,7 @@ const waitText = (page, t) => page.waitFor(t => document.body.innerText.includes
 async function leaks(page) {
   return page.eval(() => {
     const strip = s => s.replaceAll('How hard was it?', '').replaceAll('1 very easy, 5 very hard', '').replace(/ style="[^"]*"/g, '')
-    const words = /\bpar\b|search|shipped|normal mix|generator|archetype|\btier\b|\beasy\b|\bmedium\b|\bhard\b|extreme|decoy|herring|composed|runs-to|to-runs/gi
+    const words = /\bpar\b|search|shipped|normal mix|generator|archetype|\btier\b|\beasy\b|\bmedium\b|\bhard\b|extreme|decoy|herring|composed|runs-to|to-runs|baseline|top score|\bbig\b/gi
     const root = document.querySelector('#root')
     return [...strip(document.body.innerText).matchAll(words), ...strip(root.innerHTML).matchAll(words), ...document.title.matchAll(words)].map(m => m[0])
   })
@@ -76,11 +80,11 @@ async function anyMove(page, touch) {
   await drop(page, d, touch)
 }
 
-async function answer(page, hard, fun, how, note) {
-  await page.eval((hard, fun, how) => {
-    for (const [q, v] of [['How hard was it?', hard], ['How fun was it?', fun], ['How did you get there?', how]])
+async function answer(page, hard, fun, how, note, more = []) {
+  await page.eval((hard, fun, how, more) => {
+    for (const [q, v] of [['How hard was it?', hard], ['How fun was it?', fun], ['How did you get there?', how], ...more])
       [...document.querySelector(`[aria-label="${q}"]`).querySelectorAll('button')].find(b => b.textContent === String(v)).click()
-  }, hard, fun, how)
+  }, hard, fun, how, more)
   if (note) {
     await page.eval(() => document.querySelector('[aria-label="Note"]').focus())
     await page.session.send('Input.insertText', { text: note })
@@ -261,8 +265,204 @@ async function run(device) {
   return ck.summary().failed
 }
 
+/** Round 2. The stored puzzles are only counted and compared; test puzzles are played. */
+async function run2() {
+  const ck = new Checks('PLAY-TEST, round2')
+  const srv = await startServer()
+  const page = await launch()
+  const shot = async name => {
+    if (!process.env.SHOTS) return
+    const { data } = await page.session.send('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(`${process.env.SHOTS}/playtest-round2-${name}.png`, Buffer.from(data, 'base64'))
+  }
+  const raw = k => page.eval(k => localStorage.getItem(k), k)
+  const NEW = (tedious, another) => [['Did it feel tedious?', tedious], ['Would you play another like this?', another]]
+  /** Is the whole board in view above the rack, where the page has put itself? */
+  const fit = () => page.eval(() => {
+    const cells = [...document.querySelectorAll('[data-cell]')], rack = document.querySelector('[data-rack]')
+    // The navigation bar and the rack are both pinned over the page: ask what is really on top.
+    const firstRow = () => { const f = cells[0].getBoundingClientRect(); return document.elementFromPoint(f.x + 5, f.y + 3)?.closest('[data-cell]') === cells[0] }
+    const last = cells.at(-1).getBoundingClientRect(), r = rack.getBoundingClientRect()
+    return { rows: +cells.at(-1).dataset.cell.split(',')[0] + 1, tile: cells[0].offsetWidth, ok: firstRow() && last.bottom <= r.top && r.bottom <= innerHeight + 1, rack: r.top >= 0 && r.bottom <= innerHeight + 1 }
+  })
+  try {
+    await page.setViewport(VIEWS.round2)
+
+    ck.section('next to a round 1 session')
+    await page.navigate(srv.url)
+    await waitText(page, 'moves:')
+    await page.eval(() => { localStorage.clear(); localStorage.setItem('puzzikub_seen_tutorial', '1') })
+    await page.navigate(srv.url + '?playtest=1')
+    await waitText(page, 'Puzzle 1 of 12')
+    await sleep(300)
+    await anyMove(page, false)
+    await page.navigate(srv.url + '?playtest=2')
+    await waitText(page, 'Puzzle 1 of 10')
+    await sleep(200)
+    const one = await raw('puzzikub_playtest')
+    ck.ok('round 1 is still saved, with its move', JSON.parse(one).attempt.play.moves === 1 && JSON.parse(one).entries.length === 12)
+
+    ck.section('the stored puzzles (contents not shown)')
+    {
+      const s = await session(page)
+      const r = await page.eval(async s => {
+        const { STORED, toEntry } = await import('/puzzikub/src/lib/playtestRound2.ts')
+        const id = p => JSON.stringify([p.grid, p.rack, p.optimalMoves])
+        const all = new Set(STORED.map((x, i) => id(toEntry(x, i).puzzle)))
+        return { served: s.entries.every(e => all.delete(id(e.puzzle))) && all.size === 0, at: s.entries.flatMap((e, i) => e.group === 'baseline' ? [i + 1] : []) }
+      }, s)
+      ck.ok('the page serves the ten stored puzzles', s.entries.length === 10 && r.served)
+      ck.ok('baselines in 1-3, 4-7 and 8-10', r.at.length === 3 && r.at[0] <= 3 && r.at[1] >= 4 && r.at[1] <= 7 && r.at[2] >= 8, r.at.join())
+      ck.ok('nothing given away while playing', (await leaks(page)).length === 0)
+      ck.ok('board and rack in one view at 1280x860', (await fit()).ok)
+    }
+
+    ck.section('test puzzles instead')
+    await page.eval(async k => {
+      const { buildSearchPuzzle } = await import('/puzzikub/src/lib/searchGenerator.ts')
+      const { measure, newSession, NO_RATING_2 } = await import('/puzzikub/src/lib/playtest.ts')
+      const draw = (N, K, minSplit) => { for (;;) { const p = buildSearchPuzzle({ N, K, minSplit, M: 2 }); if (p && p.grid.length <= 14) return p } }
+      const big = ['big', 14, 6, 7], base = ['baseline', 10, 4, 5]
+      const entries = [big, base, ['big rack', 10, 7, 5], base, ['top score', 10, 4, 5], big, base, big, ['top score', 10, 4, 5], ['big rack', 10, 7, 5]].map(([group, ...size], i) => {
+        const p = draw(...size)
+        const puzzle = { id: `test_${i}`, name: 'extreme puzzle', diff: 'extreme', generated: true, archetypeId: 'search', optimalMoves: p.minMoves, grid: p.grid, rack: p.rack }
+        return { source: 'search', tier: 'extreme', group, puzzle, measures: measure(puzzle), result: null, rating: NO_RATING_2 }
+      })
+      window.__test = JSON.stringify(newSession(entries, undefined, 2))
+      // The page saves itself while it unloads, so the swap waits until that is done.
+      window.addEventListener('pagehide', () => localStorage.setItem(k, window.__test))
+    }, KEY)
+    await page.reload()
+    await waitText(page, 'Puzzle 1 of 10')
+    await sleep(300)
+    const s0 = await session(page)
+    ck.ok('the session holds test puzzles only', s0.entries.every((e, i) => e.puzzle.id === `test_${i}`))
+
+    ck.section('a 14-row board on the desktop')
+    const sizes = []
+    for (const [w, h] of [[2560, 1300], [1920, 950], [1280, 860], [1366, 650]]) {
+      await page.setViewport({ width: w, height: h })
+      await page.reload()
+      await waitText(page, 'moves:')
+      await sleep(200)
+      const f = await fit()
+      sizes.push({ w, h, ...f })
+      console.log(`    ${w}x${h}: ${f.rows} rows, tiles ${f.tile}px wide, rack ${f.rack ? 'in view' : 'NOT in view'}, ${f.ok ? 'whole board in view' : 'board needs scrolling'}`)
+    }
+    ck.ok('100% where it fits', sizes[0].ok && sizes[0].tile === 46 && sizes[0].rows === 14)
+    ck.ok('75% on ordinary windows, board and rack in view', sizes.slice(1, 3).every(f => f.ok && f.tile === 35))
+    ck.ok('on a small laptop window 75%, rack in view', sizes[3].rack && sizes[3].tile === 35)
+    ck.ok('and scrolling there reaches the first and the last row', await page.eval(async () => {
+      const cells = [...document.querySelectorAll('[data-cell]')]
+      const hit = e => { const r = e.getBoundingClientRect(); return [3, r.height - 3].every(d => document.elementFromPoint(r.x + 5, r.y + d)?.closest('[data-cell]') === e) }
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      scrollTo(0, 0); await frame()
+      const first = hit(cells[0])
+      scrollTo(0, 9999); await frame()
+      return first && hit(cells.at(-1))
+    }))
+    await page.setViewport(VIEWS.round2)
+    await page.reload()
+    await waitText(page, 'moves:')
+    await sleep(200)
+    ck.ok('the page says that it is smaller, and the setting is not changed', (await textOf(page)).includes('Shown at 75%') && await raw('puzzikub_board_scale') === '1')
+    await shot('1-playing')
+
+    ck.section('puzzle 1: solve')
+    await sleep(1500)
+    const plan = await route(page)
+    const waited = (await session(page)).attempt.activeMs
+    for (const d of plan) await drop(page, d, false)
+    await waitText(page, 'How hard was it?')
+    {
+      const e = (await session(page)).entries[0], r = e.result
+      ck.ok('solved with the mouse at 75%, in par', r.outcome === 'solved' && r.moves === plan.length && r.moves === e.puzzle.optimalMoves, `${r.moves} moves`)
+      ck.ok('one time per move, in order, none after the end', r.moveSeconds.length === r.moves && r.moveSeconds.every((t, i, a) => i === 0 || t >= a[i - 1]) && r.moveSeconds.at(-1) <= r.activeSeconds + 0.5, r.moveSeconds.join(' '))
+      ck.ok('the first move counts the thinking before it', r.secondsToFirstMove === r.moveSeconds[0] && r.secondsToFirstMove >= 1.5 && r.secondsToFirstMove * 1000 >= waited - 100, `${r.secondsToFirstMove} s`)
+      const t = await textOf(page)
+      ck.ok('the scale says what 1, 3 and 5 mean', t.includes('1 instant, 3 had to think, 5 nearly gave up'))
+      ck.ok('nothing given away while rating', (await leaks(page)).length === 0, (await leaks(page)).join())
+      const blocked = () => page.eval(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Continue').disabled)
+      await answer(page, 3, 4, 'Worked it out')
+      const early = await blocked()
+      await sleep(1900) // confetti
+      await answer(page, 3, 4, 'Worked it out', 'typed by the browser script', NEW('A bit', 'Yes'))
+      ck.ok('Continue also waits for the two new answers', early && !(await blocked()))
+      await shot('2-rating')
+      await press(page, 'Continue')
+      ck.ok('then group, tier and par are shown', (await textOf(page)).includes(`Big, extreme, par ${e.puzzle.optimalMoves}`))
+      await press(page, 'Next')
+    }
+
+    ck.section('puzzle 2: give up without a move')
+    await waitText(page, 'Puzzle 2 of 10')
+    ck.ok('same tile size as the 14-row board', (await fit()).tile === 35)
+    await press(page, 'Give up'); await press(page, 'Give up for good?')
+    await waitText(page, 'How hard was it?')
+    {
+      const r = (await session(page)).entries[1].result
+      ck.ok('recorded, with no first move', r.outcome === 'gave up' && r.secondsToFirstMove === null && r.moveSeconds.length === 0)
+      ck.ok('nothing given away', (await leaks(page)).length === 0, (await leaks(page)).join())
+    }
+    await answer(page, 5, 2, 'Mostly trial and error', '', NEW('Yes', 'No'))
+    await press(page, 'Continue'); await press(page, 'Next')
+
+    ck.section('puzzle 3: half-way, refresh')
+    await waitText(page, 'Puzzle 3 of 10')
+    await anyMove(page, false); await sleep(1000); await anyMove(page, false)
+    const left = await table(page), times = (await session(page)).attempt.moveSeconds
+    await page.reload()
+    await waitText(page, 'moves:')
+    await sleep(200)
+    const back = await table(page)
+    ck.ok('resumes with the same tiles and moves', (await textOf(page)).includes('Puzzle 3 of 10') && JSON.stringify(back) === JSON.stringify(left) && back.status === '2')
+    ck.ok('and the same move times', times.length === 2 && times[1] - times[0] >= 1 && JSON.stringify((await session(page)).attempt.moveSeconds) === JSON.stringify(times), times.join(' '))
+
+    ck.section('copying')
+    await page.session.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] })
+    await press(page, 'Copy results'); await sleep(200)
+    const json = await page.eval(() => navigator.clipboard.readText())
+    const out = JSON.parse(json)
+    ck.ok('two results, marked as round 2, with group, times and new answers', out.playtest === 2 && out.puzzles === 10 && out.finished === 2 && (await textOf(page)).includes('Copied 2 of 10') &&
+      out.results.map(r => [r.group, r.tedious, r.another, r.outcome].join()).join(' | ') === 'big,a bit,yes,solved | baseline,yes,no,gave up' && out.results[0].moveSeconds.length === plan.length)
+    if (process.env.EXPORT) writeFileSync(process.env.EXPORT.replace('.json', '-round2.json'), json)
+
+    ck.section('to the end')
+    for (let i = 3; i <= 10; i++) {
+      await waitText(page, `Puzzle ${i} of 10`)
+      await press(page, 'Give up'); await press(page, 'Give up for good?')
+      await waitText(page, 'How hard was it?')
+      await answer(page, 1, 1, 'Spotted a pattern right away', '', NEW('No', 'No'))
+      await press(page, 'Continue')
+      await press(page, i === 10 ? 'See results' : 'Next')
+    }
+    ck.ok('a table of ten with group and the new answers', await page.eval(() => document.querySelectorAll('tbody tr').length === 10 && ['Group', 'Tedious', 'Another'].every(h => [...document.querySelectorAll('th')].some(t => t.textContent === h)) && document.querySelector('tbody').textContent.includes('Big rack')))
+    await shot('3-done')
+
+    ck.section('clearing up')
+    await press(page, 'Start over'); await press(page, 'Erase everything?')
+    await waitText(page, 'Puzzle 1 of 10')
+    ck.ok('starting over serves the stored puzzles again', (await session(page)).entries.every(e => e.puzzle.id.startsWith('round2_') && e.result === null))
+    ck.ok('round 1 was not touched by any of this', await raw('puzzikub_playtest') === one)
+    await page.navigate(srv.url + '?playtest=1')
+    await waitText(page, 'moves:')
+    await sleep(200)
+    ck.ok('and still resumes', (await textOf(page)).includes('Puzzle 1 of 12') && (await table(page)).status === '1')
+    await page.navigate(srv.url)
+    await waitText(page, 'par:')
+    ck.ok('test sessions erased', await page.eval(() => { localStorage.clear(); return localStorage.length === 0 }))
+    ck.ok('no page errors', page.exceptions.length === 0, page.exceptions.join(' | '))
+  } catch (err) {
+    ck.crash('run', err)
+  } finally {
+    await page.close()
+    await srv.close()
+  }
+  return ck.summary().failed
+}
+
 const device = process.argv[2]
-if (device) process.exit((await run(device)) ? 1 : 0)
+if (device) process.exit((await (device === 'round2' ? run2() : run(device))) ? 1 : 0)
 const codes = await Promise.all(Object.keys(VIEWS).map(d => new Promise(res => {
   let out = ''
   const p = spawn(process.execPath, [fileURLToPath(import.meta.url), d], { stdio: ['ignore', 'pipe', 'pipe'] })

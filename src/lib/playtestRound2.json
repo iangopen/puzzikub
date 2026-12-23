@@ -1,0 +1,265 @@
+[
+ {
+  "group": "baseline",
+  "par": 10,
+  "measures": {
+   "carefulPlayer": 80.9,
+   "startingRows": 10,
+   "splitRows": 5,
+   "rowCombinations": 512,
+   "localFlipRows": 3,
+   "solutions": 1
+  },
+  "board": [
+   ". 8k 8a 8r . . .",
+   ". 10k 11k 12k 13k . .",
+   ". 5b 6b 7b 8b . .",
+   ". 4r 5r 6r . . .",
+   ". 11b 12b 13b . . .",
+   ". 11a 12a 13a . . .",
+   ". 7k 7a 7r . . .",
+   ". 11r 12r 13r . . .",
+   ". 3r 3a 3k . . .",
+   ". 7r 7a 7b . . ."
+  ],
+  "rack": "13k 12k 8r 4b"
+ },
+ {
+  "group": "baseline",
+  "par": 14,
+  "measures": {
+   "carefulPlayer": 217.3,
+   "startingRows": 10,
+   "splitRows": 6,
+   "rowCombinations": 743,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 1k 2k 3k . . .",
+   ". 5r 5b 5k . . .",
+   ". 7b 8b 9b 10b . .",
+   ". 4r 4a 4k . . .",
+   ". 5k 6k 7k 8k . .",
+   ". 8k 9k 10k 11k . .",
+   ". 6b 7b 8b 9b 10b .",
+   ". 9r 10r 11r . . .",
+   ". 9a 10a 11a . . .",
+   ". 2r 3r 4r . . ."
+  ],
+  "rack": "4b 4b 6r 10k"
+ },
+ {
+  "group": "baseline",
+  "par": 12,
+  "measures": {
+   "carefulPlayer": 109.7,
+   "startingRows": 10,
+   "splitRows": 5,
+   "rowCombinations": 512,
+   "localFlipRows": 3,
+   "solutions": 1
+  },
+  "board": [
+   ". 1b 2b 3b . . .",
+   ". 9a 10a 11a . . .",
+   ". 5b 6b 7b . . .",
+   ". 8b 9b 10b . . .",
+   ". 9b 10b 11b . . .",
+   ". 9r 10r 11r . . .",
+   ". 4a 4k 4r 4b . .",
+   ". 9k 10k 11k . . .",
+   ". 4b 4k 4r . . .",
+   ". 5b 6b 7b . . ."
+  ],
+  "rack": "6k 6a 11k 11r"
+ },
+ {
+  "group": "big",
+  "par": 17,
+  "measures": {
+   "carefulPlayer": 255.4,
+   "startingRows": 13,
+   "splitRows": 8,
+   "rowCombinations": 6455.5,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 7b 8b 9b 10b 11b .",
+   ". 5b 5a 5k . . .",
+   ". 2b 3b 4b . . .",
+   ". 7k 7r 7a . . .",
+   ". 4a 5a 6a 7a 8a .",
+   ". 1r 1b 1a . . .",
+   ". 2a 2b 2k . . .",
+   ". 12r 12a 12k 12b . .",
+   ". 2a 3a 4a . . .",
+   ". 4k 5k 6k 7k 8k .",
+   ". 6k 6b 6r . . .",
+   ". 8r 9r 10r . . .",
+   ". 8a 8r 8b . . .",
+   ". . . . . . ."
+  ],
+  "rack": "12b 10r 4k 3b 9r 1k"
+ },
+ {
+  "group": "big",
+  "par": 22,
+  "measures": {
+   "carefulPlayer": 212.1,
+   "startingRows": 13,
+   "splitRows": 9,
+   "rowCombinations": 7456.5,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 5a 6a 7a . . .",
+   ". 3b 4b 5b 6b . .",
+   ". 6a 7a 8a . . .",
+   ". 5k 5b 5a 5r . .",
+   ". 11a 11r 11k . . .",
+   ". 9b 9a 9r . . .",
+   ". 12k 12a 12r . . .",
+   ". 2r 3r 4r 5r 6r .",
+   ". 12k 12a 12b . . .",
+   ". 9r 10r 11r . . .",
+   ". 8r 8a 8b . . .",
+   ". 4b 4a 4r . . .",
+   ". 10a 10k 10r . . .",
+   ". . . . . . ."
+  ],
+  "rack": "2r 7b 12b 7b 6k 3r"
+ },
+ {
+  "group": "big",
+  "par": 19,
+  "measures": {
+   "carefulPlayer": 1080.8,
+   "startingRows": 11,
+   "splitRows": 8,
+   "rowCombinations": 1898.5,
+   "localFlipRows": 3,
+   "solutions": 1
+  },
+  "board": [
+   ". 2r 3r 4r 5r 6r .",
+   ". 4k 5k 6k 7k . .",
+   ". 4a 5a 6a 7a . .",
+   ". 2a 3a 4a . . .",
+   ". 2b 3b 4b 5b 6b .",
+   ". 10b 11b 12b 13b . .",
+   ". 7r 8r 9r 10r . .",
+   ". 7a 8a 9a 10a . .",
+   ". 5b 5r 5k 5a . .",
+   ". 8k 8a 8b . . .",
+   ". 7k 8k 9k 10k . .",
+   ". . . . . . .",
+   ". . . . . . .",
+   ". . . . . . ."
+  ],
+  "rack": "3b 10r 4r 3r 9k 10a"
+ },
+ {
+  "group": "top score",
+  "par": 18,
+  "measures": {
+   "carefulPlayer": 537.2,
+   "startingRows": 11,
+   "splitRows": 5,
+   "rowCombinations": 793,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 9k 10k 11k . . .",
+   ". 6k 7k 8k . . .",
+   ". 8r 9r 10r . . .",
+   ". 5b 6b 7b 8b 9b .",
+   ". 6b 6a 6r . . .",
+   ". 10b 10a 10k . . .",
+   ". 4a 4b 4k . . .",
+   ". 3r 4r 5r . . .",
+   ". 7r 7a 7k . . .",
+   ". 8b 9b 10b . . .",
+   ". 4r 4b 4k . . ."
+  ],
+  "rack": "5k 8a 8a 9k"
+ },
+ {
+  "group": "top score",
+  "par": 14,
+  "measures": {
+   "carefulPlayer": 320.6,
+   "startingRows": 10,
+   "splitRows": 5,
+   "rowCombinations": 512,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 4r 4b 4k . . .",
+   ". 2b 2k 2a . . .",
+   ". 6r 7r 8r . . .",
+   ". 7k 7b 7a 7r . .",
+   ". 5b 5k 5r . . .",
+   ". 1r 2r 3r 4r . .",
+   ". 2r 2b 2k . . .",
+   ". 3b 4b 5b 6b 7b .",
+   ". 8k 9k 10k 11k 12k .",
+   ". 10k 11k 12k . . ."
+  ],
+  "rack": "8b 8b 1b 3k"
+ },
+ {
+  "group": "big rack",
+  "par": 22,
+  "measures": {
+   "carefulPlayer": 69.9,
+   "startingRows": 10,
+   "splitRows": 5,
+   "rowCombinations": 512,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 9a 10a 11a . . .",
+   ". 11r 12r 13r . . .",
+   ". 8b 8r 8k . . .",
+   ". 10a 10k 10b 10r . .",
+   ". 11a 11b 11r . . .",
+   ". 4k 5k 6k 7k . .",
+   ". 6b 7b 8b 9b . .",
+   ". 2r 3r 4r 5r 6r .",
+   ". 5b 5k 5r . . .",
+   ". 10b 11b 12b . . ."
+  ],
+  "rack": "6k 4k 9r 7r 9r 7k 4b"
+ },
+ {
+  "group": "big rack",
+  "par": 14,
+  "measures": {
+   "carefulPlayer": 114.2,
+   "startingRows": 8,
+   "splitRows": 5,
+   "rowCombinations": 191,
+   "localFlipRows": 0,
+   "solutions": 1
+  },
+  "board": [
+   ". 11a 11b 11k . . .",
+   ". 8r 8b 8k . . .",
+   ". 5a 6a 7a 8a . .",
+   ". 8k 9k 10k . . .",
+   ". 2k 3k 4k 5k . .",
+   ". 7b 7k 7r . . .",
+   ". 5b 5a 5r . . .",
+   ". 7a 7b 7k . . .",
+   ". . . . . . .",
+   ". . . . . . ."
+  ],
+  "rack": "11k 6b 10b 8a 9b 8r 11r"
+ }
+]

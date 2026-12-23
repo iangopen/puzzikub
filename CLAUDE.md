@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. A dev-only play-test mode, `?playtest=1`, is ready for Ian to use. Par is now corrected for every generated puzzle (the live site still shows the old, too high numbers).*
+*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. Play-test round 2, `?playtest=2` (dev only), is ready for Ian to play; round 1 is done. Par is now corrected for every generated puzzle (the live site still shows the old, too high numbers).*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -820,9 +820,12 @@ src/lib/searchGenerator.ts   the SEARCH generator (dev flag only, hard + extreme
 src/lib/setGoalPlanner.ts    shortest route found for any list of goal sets, any number
                              of duplicates. generator.ts `shortestRoute` runs it for par
 src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
-src/lib/playtest.ts          ?playtest=1 (dev only): puzzles, timing, saving, export.
+src/lib/playtest.ts          ?playtest=1 and 2 (dev only): puzzles, timing, saving, export.
                              UI in components/PlaytestPanel.tsx, glue in
                              hooks/usePlaytest.ts. Its header says how to remove it
+src/lib/playtestRound2.ts    round 2: groups, order, and the checks a stored puzzle must pass.
+                             playtestRound2.json = the ten puzzles (SPOILERS, do not print),
+                             drawn by `npx tsx src/lib/playtestRound2.build.ts --replace`
 ```
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
@@ -839,8 +842,8 @@ rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
 **Par in a browser — `node scripts/verify-par.mjs`** (part of `npm run verify`; a hard puzzle
 won in par, old Library puzzles and running play-tests keep their par, time to a new puzzle).
 
-**Play-test mode in a browser — `node scripts/verify-playtest.mjs`** (32 checks at desktop
-size, 30 by touch at 390px, side by side, under a minute). Not part of `npm run verify`.
+**Play-test mode in a browser — `node scripts/verify-playtest.mjs`** (round 1: 32 checks
+at desktop size, 30 by touch at 390px; round 2: 30 at desktop size; side by side, about a minute). Not part of `npm run verify`.
 
 **Browser checks — `npm run verify:mobile` (174 checks: mobile 42, wide 24,
 touch 54, touch again on forced chain 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
@@ -869,7 +872,7 @@ src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier 
                                           seeds: reached by replay, beaten by a much longer
                                           search on at most 5%. ~80 s over child processes.
                                           Arg = another first seed)
-src/lib/playtest.verify.ts            36   (4/4/4 split, save and restore, hidden time,
+src/lib/playtest.verify.ts            63   (both rounds; the ten stored puzzles; 4/4/4 split, save and restore, hidden time,
                                           export, localFlipRows on hand-made puzzles)
 src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
                                           solution, trick fails, no win without moving
@@ -886,6 +889,31 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-23 — play-test round 2 (branch `search-generator`): NOT merged, NOT deployed
+**Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=2
+Ten stored puzzles: 3 baseline, 3 big, 2 top score, 2 big rack. Round 1 results, the groups
+and the ten puzzles' sizes: **`GENERATOR_AUDIT.md` §11**.
+
+**Verified (harness 63/0; browser round 2 30/0, round 1 32/0 and 30/0):**
+- Every stored puzzle has one solution, resists the trick, has no free rack tile, needs
+  enough splits, and reaches par by replay. Six broken puzzles are refused.
+- One baseline puzzle each in positions 1-3, 4-7 and 8-10, the rest shuffled.
+- Rounds have separate keys (`puzzikub_playtest`, `puzzikub_playtest2`). Round 1's saved
+  format, export and page are unchanged: the same HTML as the previous commit at 36 of 36
+  compared steps, with and without `?playtest=1`.
+- New in the export: `group`, `secondsToFirstMove`, `moveSeconds` (active seconds when each
+  tile landed, over all attempts; undo and reset are not moves), `tedious`, `another`.
+- A 14-row board with its rack needs about 1090 px of window height at 100%. Lower windows
+  show all of round 2 at 75%, which fits from about 855 px. Below that the rack stays in
+  view and the board scrolls.
+
+**Do not break:** never print or screenshot the stored boards; checks play puzzles they draw
+themselves. The board scale for round 2 is one value for all ten, so that tile size does not
+differ between groups.
+
+**Open:** Ian's round 2 play-test. The round 1 JSON was not in the repo or in Downloads,
+Desktop or Documents; if Ian still has it, it belongs in `docs/playtests/2026-12-23-ian.json`.
+
 ### 2026-12-23 — par corrected (branch `search-generator`): NOT merged, NOT deployed
 ***The live site shows the old numbers until this ships.*** Table, method and timings:
 **`GENERATOR_AUDIT.md` §10**.
@@ -914,7 +942,7 @@ that draw hundreds of puzzles and never look at par.
 - Puzzles already saved in a Library keep their old par.
 - Difficulty tuning done by par (the tier tables, the trap variants) used the old numbers.
 
-### 2026-12-23 — play-test mode (branch `search-generator`): NOT merged, NOT deployed
+### 2026-12-23 — play-test round 1 (branch `search-generator`): NOT merged, NOT deployed
 **Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=1
 12 puzzles in random order: 4 search hard, 4 search extreme, 4 shipped extreme. Source,
 tier and par stay hidden until the three questions are answered. Progress lives in
@@ -939,7 +967,7 @@ tier and par stay hidden until the three questions are answered. Progress lives 
 - `measures.solutions` above 1 (some shipped puzzles): the row measures compare the board
   with one of the solutions only.
 
-**Open:** Ian's play-test itself, and whether `localFlipRows` goes with lower hardness
+**Open:** whether `localFlipRows` goes with lower hardness
 ratings.
 
 ### 2026-12-23 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
@@ -966,7 +994,7 @@ Numbers, method and printed puzzles: **`GENERATOR_AUDIT.md` §9** (§8 = the fir
   without it about half of the hard boards broke it.
 
 **Open:**
-- Ian's play-test (`?playtest=1`, above).
+- What makes a search puzzle hard: round 1 did not show it, round 2 (above) asks again.
 - Merging with `generator-uniqueness-tiers`: its par bands (17-24, 25-32) would refuse most
   search puzzles. Already copied from it: `playReducer.ts`, the `partitionCount` fix, the
   ascending rule, the memo-key fix, the sticky rack.

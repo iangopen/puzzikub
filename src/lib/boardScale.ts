@@ -78,6 +78,23 @@ export function tileMetrics(scale: number): TileMetrics {
   }
 }
 
+/** Height of the pinned navigation bar, and a little air. */
+export const NAV_SPACE = 52
+
+/** 100% or 75%: the larger one at which a board of `rows` rows and the rack under it are
+ * in view together below the navigation bar. 75% if neither is, because tiles at 50% are too small
+ * for a desktop; the rack stays pinned while the page scrolls. Never above `max`. */
+export function scaleToFit(rows: number, height: number, max: BoardScale): BoardScale {
+  const fits = (s: number): boolean => {
+    const m = tileMetrics(s)
+    const board = rows * m.h + (rows - 1) * m.gap + m.pad
+    const rack = 16 + 24 + m.h + m.radius(12) * 2 + 8 // margin, label, tiles, padding below
+    return NAV_SPACE + board + rack <= height
+  }
+  if (max <= 0.75 || fits(max)) return max
+  return max > 1 && fits(1) ? 1 : 0.75
+}
+
 /** Total rendered width of a board, including gaps and container padding. */
 export function boardWidth(cols: number, scale: number): number {
   const m = tileMetrics(scale)

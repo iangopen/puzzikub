@@ -1,23 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { scaleToFit, type BoardScale } from '../lib/boardScale'
 import {
-  ActiveClock, addTime, clearSession, currentEntry, finish, loadSession, makeEntry, newSession, next, PUZZLES,
+  ActiveClock, addTime, clearSession, currentEntry, finish, isNewMove, loadSession, makeEntry, newSession, next, ROUNDS,
   rate, recordPlay, recordReset, reveal, saveSession, shuffledSlots, TICK_MS,
-  type Entry, type Rating, type Result, type Session,
+  type Entry, type Rating, type Result, type Round, type Session,
 } from '../lib/playtest'
+import { round2Entries } from '../lib/playtestRound2'
 import type { usePlayState } from './usePlayState'
 
 /**
- * The play-test (?playtest=1) around the ordinary play state. All decisions are
+ * The play-test (?playtest=1 or 2) around the ordinary play state. All decisions are
  * in lib/playtest.ts; this only connects them to React, the timer and storage.
- * With `on` false it does nothing at all.
+ * With `round` null it does nothing at all.
  */
-export function usePlaytest(on: boolean, play: ReturnType<typeof usePlayState>) {
+export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlayState>) {
   const { grid, rack, history, moves, undos, won, restore, reset: resetPlay } = play
+  const on = round !== null
   const [session, setSession] = useState<Session | null>(null)
   /** Puzzles generated so far, while there is no session yet. */
   const [made, setMade] = useState(0)
   const [saved, setSaved] = useState(true)
-  const [round, setRound] = useState(0)
+  const [restarts, setRestarts] = useState(0)
+  const [height, setHeight] = useState(() => window.innerHeight)
   /** Synchronous mirror of `session`: pagehide must save before React would render. */
   const live = useRef<Session | null>(null)
   const clock = useRef(new ActiveClock())
@@ -37,24 +41,32 @@ export function usePlaytest(on: boolean, play: ReturnType<typeof usePlayState>) 
     restore(currentEntry(s).puzzle, s.attempt.play)
   }, [put, restore])
 
-  // Resume the saved session, or generate a new set one puzzle per timeout so the
+  // Resume the saved session, or take the stored puzzles of round 2, or generate a new set one puzzle per timeout so the
   // page can paint its progress in between.
   useEffect(() => {
-    if (!on) return
+    if (round === null) return
     const slots = shuffledSlots()
     const entries: Entry[] = []
     const step = (): void => {
-      const old = entries.length === 0 ? loadSession() : null
+      const old = entries.length === 0 ? loadSession(round) : null
       if (old) { show(old); return }
+      if (round === 2) { show(newSession(round2Entries(), undefined, 2)); return }
       const e = makeEntry(slots[entries.length])
       if (e) entries.push(e)
       setMade(entries.length)
-      if (entries.length === PUZZLES) show(newSession(entries))
+      if (entries.length === ROUNDS[round].puzzles) show(newSession(entries))
       else timer = window.setTimeout(step, 0)
     }
     let timer = window.setTimeout(step, 0)
     return () => window.clearTimeout(timer)
-  }, [on, round, show])
+  }, [round, restarts, show])
+
+  useEffect(() => {
+    if (round !== 2) return
+    const measure = (): void => setHeight(window.innerHeight)
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [round])
 
   const end = useCallback((outcome: Result['outcome']) => {
     const ms = clock.current.lap(Date.now(), false)
@@ -64,6 +76,10 @@ export function usePlaytest(on: boolean, play: ReturnType<typeof usePlayState>) 
   // Every move, undo and reset ends up here.
   useEffect(() => {
     if (!on || grid.length === 0) return
+    if (live.current && isNewMove(live.current, moves)) {
+      const ms = clock.current.lap(Date.now(), !document.hidden)
+      update(s => addTime(s, ms))
+    }
     update(s => recordPlay(s, { grid, rack, history, moves, undos }))
     if (won) end('solved')
   }, [on, grid, rack, history, moves, undos, won, update, end])
@@ -91,20 +107,24 @@ export function usePlaytest(on: boolean, play: ReturnType<typeof usePlayState>) 
   }, [playing, index, update])
 
   return {
-    on, session, made, saved, playing,
+    on, round, session, made, saved, playing,
     /** The board stays up while a puzzle is rated, but only moves while it is played. */
     boardVisible: session !== null && session.phase !== 'done',
     giveUp: () => end('gave up'),
+    /** Round 2 has boards of up to 14 rows. All its puzzles are shown at one scale,
+     * chosen for the tallest, so that tile size does not differ between the groups. */
+    scale: (setting: BoardScale): BoardScale =>
+      round === 2 && session ? scaleToFit(Math.max(...session.entries.map(e => e.puzzle.grid.length)), height, setting) : setting,
     reset: () => { update(recordReset); resetPlay() },
     rate: (change: Partial<Rating>) => update(s => rate(s, change)),
     reveal: () => update(reveal),
     next: () => { if (live.current) show(next(live.current)) },
     startOver: () => {
-      clearSession()
+      if (round !== null) clearSession(round)
       live.current = null
       setSession(null)
       setMade(0)
-      setRound(r => r + 1)
+      setRestarts(r => r + 1)
     },
   }
 }

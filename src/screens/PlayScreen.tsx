@@ -3,7 +3,8 @@ import { usePlayState } from '../hooks/usePlayState'
 import { useDrag } from '../hooks/useDrag'
 import { usePlaytest } from '../hooks/usePlaytest'
 import { generatePuzzle, isForceType } from '../lib/generator'
-import { isPlaytestUrl } from '../lib/playtest'
+import { playtestRound } from '../lib/playtest'
+import type { BoardScale } from '../lib/boardScale'
 import { getNewlyValidCells } from '../lib/validator'
 import { playPlace, playLockIn, playError, playWinFanfare } from '../lib/audio'
 import { Board } from '../components/Board'
@@ -84,7 +85,7 @@ interface Props {
   onShowSettings: () => void
   onShowTutorial: () => void
   /** Persisted board-scale preference; 1 = the original 46x58 rendering. */
-  boardScale?: number
+  boardScale?: BoardScale
   /**
    * A puzzle chosen in the Library. When present it is loaded on mount INSTEAD
    * of generating one, and takes precedence over ?forceArchetype (that dev
@@ -95,7 +96,7 @@ interface Props {
   onSavedPuzzleCleared?: () => void
 }
 
-export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, onShowTutorial, boardScale = 1, savedPuzzle, onSavedPuzzleCleared }: Props) {
+export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, onShowTutorial, boardScale: scaleSetting = 1, savedPuzzle, onSavedPuzzleCleared }: Props) {
   const play = usePlayState()
   const { grid, rack, moves, undos, won, invalidCells, drop, undo, reset, loadPuzzle } = play
   const { drag, startDrag, startDragTouch, updatePos, endDrag } = useDrag()
@@ -123,12 +124,13 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
   }, [])
 
   /**
-   * DEV-ONLY: ?playtest=1 serves a fixed set of 12 puzzles and records what
+   * DEV-ONLY: ?playtest=1 or 2 serves a fixed set of puzzles and records what
    * happened (lib/playtest.ts). Read once on mount like the flag above, linked
    * from nowhere, and it wins over ?forceArchetype. A Library puzzle opens as usual.
    */
-  const [playtestOn] = useState(() => typeof window !== 'undefined' && !savedPuzzle && isPlaytestUrl(window.location.search))
-  const playtest = usePlaytest(playtestOn, play)
+  const [round] = useState(() => typeof window !== 'undefined' && !savedPuzzle ? playtestRound(window.location.search) : null)
+  const playtest = usePlaytest(round, play)
+  const boardScale = playtest.scale(scaleSetting)
   const frozen = playtest.on && !playtest.playing
 
   const startTier: Difficulty = forceType === 'search' ? 'hard' : 'easy'
@@ -382,7 +384,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
       <div style={{ maxWidth: 720, margin: '0 auto', padding: '0 20px' }}>
 
-        {playtest.on && <PlaytestPanel pt={playtest} />}
+        {playtest.on && <PlaytestPanel pt={playtest} reducedTo={boardScale < scaleSetting ? boardScale : null} />}
 
         {/* Difficulty pills */}
         {!playtest.on && <div style={{ display: 'flex', gap: 8, margin: '16px 0' }}>

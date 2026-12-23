@@ -1,15 +1,19 @@
 /**
  * playtest.verify.ts — run: `npx tsx src/lib/playtest.verify.ts`
- * The play-test's logic: which puzzles, saving, timing, export, and the
- * localFlipRows measure. The screen itself is checked by scripts/verify-playtest.mjs.
+ * The play-test's logic, both rounds: which puzzles, saving, timing, export, and the
+ * localFlipRows measure. Prints nothing about the stored round 2 boards, since the
+ * person reading this may be about to play them. The screen itself is checked by scripts/verify-playtest.mjs.
  */
 import { deepStrictEqual } from 'node:assert'
 import { makeTile, type Tile } from '../types'
 import { idxOf, localFlipRows } from './difficultyProxy'
 import {
-  ActiveClock, addTime, currentEntry, exportResults, finish, isPlaytestUrl, loadSession, makeEntry, newSession, next,
-  rate, recordPlay, recordReset, reveal, saveSession, shuffledSlots, solutionOf, TICK_MS, type Entry, type Session,
+  ActiveClock, addTime, clearSession, currentEntry, exportResults, face, finish, isNewMove, loadSession, makeEntry, measure, newSession, next,
+  playtestRound, rate, recordPlay, recordReset, reveal, ROUNDS, roundOf, saveSession, shuffledSlots, solutionOf, TICK_MS, type Entry, type Session,
 } from './playtest'
+import { GROUPS, inOrder, problems, round2Entries, STORED, toEntry, type Stored } from './playtestRound2'
+import { buildSearchPuzzle } from './searchGenerator'
+import { shortestRoute } from './generator'
 import { INITIAL_PLAY_STATE, playReducer } from './playReducer'
 import { isValidGroup, isValidRun } from './validator'
 
@@ -41,7 +45,7 @@ const entries = shuffledSlots().map(s => makeEntry(s)).filter((e): e is Entry =>
     const { sets } = solutionOf(e.puzzle)
     return ids(sets.flat()) === ids([...e.puzzle.grid.flat().filter((t): t is Tile => !!t), ...e.puzzle.rack]) && sets.every(s => isValidRun(s) || isValidGroup(s))
   }))
-  check('the flag is ?playtest=1 and nothing else', isPlaytestUrl('?playtest=1') && isPlaytestUrl('?a=b&playtest=1') && !isPlaytestUrl('') && !isPlaytestUrl('?playtest=0') && !isPlaytestUrl('?playtest'))
+  check('the flag is ?playtest=1 or 2 and nothing else', playtestRound('?playtest=1') === 1 && playtestRound('?a=b&playtest=2') === 2 && ['', '?playtest=0', '?playtest', '?playtest=3', '?playtest=12'].every(q => playtestRound(q) === null))
 }
 
 console.log('\n=== 2. saving and restoring ===')
@@ -49,7 +53,7 @@ const memory = (): Storage & { data: Map<string, string> } => {
   const data = new Map<string, string>()
   return { data, getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v) }, removeItem: (k: string) => { data.delete(k) } } as Storage & { data: Map<string, string> }
 }
-const roundTrip = (s: Session): boolean => { const m = memory(); return saveSession(s, m) && same(loadSession(m), s) }
+const roundTrip = (s: Session): boolean => { const m = memory(); return saveSession(s, m) && same(loadSession(roundOf(s), m), s) }
 /** Drop the first rack tile on the first empty cell, through the app's reducer. */
 function oneMove(s: Session): Session {
   const row = s.attempt.play.grid.findIndex(r => r.includes(null))
@@ -64,7 +68,7 @@ function oneMove(s: Session): Session {
   check('mid-puzzle, with moves, history and time: identical', roundTrip(s) && s.attempt.play.moves === 2 && s.attempt.play.history.length === 2 && s.attempt.activeMs === 12_345)
   const m = memory()
   saveSession(s, m)
-  const back = loadSession(m)!
+  const back = loadSession(1, m)!
   const undone = playReducer(playReducer(INITIAL_PLAY_STATE, { type: 'RESTORE', saved: back.attempt.play }), { type: 'UNDO' })
   check('undo still works on a restored puzzle', same(undone.grid, s.attempt.play.history[1].grid) && undone.moves === 2 && undone.undos === 1)
   s = finish(s, 'gave up')
@@ -76,10 +80,10 @@ function oneMove(s: Session): Session {
   for (const [what, blob] of [['nothing', null], ['broken JSON', '{"version":1,'], ['an older version', JSON.stringify({ ...s, version: 0 })], ['a truncated session', JSON.stringify({ ...s, entries: s.entries.slice(0, 3) })]] as const) {
     const bad = memory()
     if (blob !== null) for (const k of m.data.keys()) bad.data.set(k, blob)
-    check(`${what} in storage: starts fresh instead of crashing`, loadSession(bad) === null)
+    check(`${what} in storage: starts fresh instead of crashing`, loadSession(1, bad) === null)
   }
   const full = { ...memory(), setItem: () => { throw new Error('QuotaExceededError') }, getItem: () => { throw new Error('SecurityError') } } as Storage
-  check('storage that throws is reported, not thrown', saveSession(s, full) === false && loadSession(full) === null)
+  check('storage that throws is reported, not thrown', saveSession(s, full) === false && loadSession(1, full) === null)
 }
 
 console.log('\n=== 3. active time ===')
@@ -142,6 +146,82 @@ console.log('\n=== 5. localFlipRows on hand-made puzzles ===')
     const got = localFlipRows(sets(rows), sets(goal))
     check(`${what}: ${want}`, got === want, `got ${got}`)
   }
+}
+
+console.log('\n=== 6. round 2: the stored puzzles ===')
+{
+  check('ten puzzles, 3 baseline / 3 big / 2 top score / 2 big rack', tally(STORED.map(p => p.group)) === tally(Object.entries(GROUPS).flatMap(([g, { count }]) => new Array<string>(count).fill(g))) && [3, 3, 2, 2].join() === Object.values(GROUPS).map(g => g.count).join(), tally(STORED.map(p => p.group)))
+  // One solution, the trick fails, no free rack tile, enough split rows, par by replay, right size.
+  const bad = STORED.flatMap((p, i) => problems(p).map(why => `${i + 1} (${p.group}): ${why}`))
+  check('every stored puzzle passes every generation check', STORED.length === 10 && bad.length === 0, bad.join('; ') || '10 of 10')
+  check('no puzzle is stored twice', new Set(STORED.map(p => p.board.join())).size === 10)
+
+  // Broken copies of a fresh TEST puzzle, never of a stored one.
+  const { count, ...params } = GROUPS.baseline
+  const t = buildSearchPuzzle(params)!
+  const good: Stored = { group: 'baseline', par: shortestRoute(t)!.length, measures: measure(t)!, board: t.grid.map(r => r.map(face).join(' ')), rack: t.rack.map(face).join(' ') }
+  check(`a fresh test puzzle passes (${count} like it are stored)`, problems(good).length === 0, problems(good).join('; '))
+  const refused = (what: string, p: Stored, why: string): void => check(`refused: ${what}`, problems(p).some(x => x.includes(why)), problems(p).join('; '))
+  refused('par one too low', { ...good, par: good.par - 1 }, 'par is not reached')
+  refused('par one too high', { ...good, par: good.par + 1 }, 'par is not reached')
+  const first = good.board[0].split(' ')
+  refused('two tiles of a row pulled apart', { ...good, board: [[...first.slice(1, 2), '.', ...first.slice(2)].join(' '), ...good.board.slice(1)] }, 'starting board is not valid')
+  refused('a baseline puzzle filed as big', { ...good, group: 'big' }, 'not the size')
+  refused('a rack tile missing', { ...good, rack: good.rack.split(' ').slice(1).join(' ') }, 'not the size')
+  refused('rows that can stay, and a free rack tile', {
+    ...good, board: ['. 1r 2r 3r . . .', '. 5b 6b 7b . . .', '. 9a 10a 11a . . .', '. . . . . . .'], rack: '4r 8b 12a 13a',
+  }, 'a rack tile finishes a standing row')
+}
+
+console.log('\n=== 7. round 2: order, storage, timing, export ===')
+{
+  const orders = Array.from({ length: 500 }, () => round2Entries())
+  const at = (es: Entry[]): number[] => es.flatMap((e, i) => (e.group === 'baseline' ? [i] : []))
+  check('baselines sit in 1-3, 4-7 and 8-10, in every one of 500 orders', orders.every(es => { const [a, b, c, ...more] = at(es); return more.length === 0 && a <= 2 && b >= 3 && b <= 6 && c >= 7 }))
+  check('and reach every position there', new Set(orders.flatMap(at)).size === 10)
+  check('all ten puzzles are in every order, the others shuffled', orders.every(es => new Set(es.map(e => e.puzzle.id)).size === 10) && new Set(orders.map(es => es.map(e => e.puzzle.id).join())).size > 450)
+  check('any baseline can come first', new Set(Array.from({ length: 200 }, () => inOrder(STORED.map(toEntry)).find(e => e.group === 'baseline')!.puzzle.id)).size === 3)
+
+  // Two rounds side by side in one browser.
+  const store = memory()
+  const one = addTime(oneMove(newSession(entries)), 4_000)
+  let two = newSession(round2Entries(), undefined, 2)
+  saveSession(one, store)
+  saveSession(two, store)
+  check('the rounds are saved under different keys', store.data.size === 2 && ROUNDS[1].key !== ROUNDS[2].key && store.data.has('puzzikub_playtest') && store.data.has('puzzikub_playtest2'))
+  check('each comes back as it was', same(loadSession(1, store), one) && same(loadSession(2, store), two))
+  clearSession(2, store)
+  check('clearing round 2 leaves round 1 alone', loadSession(2, store) === null && same(loadSession(1, store), one))
+  store.data.set(ROUNDS[2].key, JSON.stringify(one))
+  check('a round 1 session is not taken for round 2', loadSession(2, store) === null)
+  check('round 1 sessions have none of the new fields', !('round' in one) && !('moveSeconds' in one.attempt) && one.entries.every(e => !('group' in e) && !('tedious' in e.rating)))
+  const keys = (s: Session): string[] => Object.keys(JSON.parse(exportResults(s)).results[0])
+  const oneDone = finish(one, 'solved')
+  check('the round 1 export is unchanged', JSON.parse(exportResults(oneDone)).playtest === 1 && same(keys(oneDone), ['position', 'source', 'archetypeId', 'tier', 'par', 'outcome', 'moves', 'undos', 'resets', 'movesAllAttempts', 'undosAllAttempts', 'activeSeconds', 'hard', 'fun', 'how', 'note', 'measures', 'board', 'rack']))
+
+  // Think 12.3 s, move, move 0.8 s later, undo, reset, think 5 s, move.
+  two = addTime(two, 12_340)
+  const st = oneMove(two).attempt.play
+  check('a new move is noticed once', isNewMove(two, 1) && !isNewMove(recordPlay(two, st), 1))
+  two = oneMove(two)
+  two = recordPlay(two, two.attempt.play) // React may report the same state twice
+  two = oneMove(addTime(two, 800))
+  const undone = playReducer(playReducer(INITIAL_PLAY_STATE, { type: 'RESTORE', saved: two.attempt.play }), { type: 'UNDO' })
+  two = recordPlay(addTime(two, 2_000), { grid: undone.grid, rack: undone.rack, history: undone.history, moves: undone.moves, undos: undone.undos })
+  check('mid-puzzle: identical after save and restore', roundTrip(two))
+  two = oneMove(addTime(recordReset(two), 5_000))
+  two = finish(addTime(two, 1_000), 'solved')
+  const r = currentEntry(two).result!
+  check('every move is timed once, on the active clock, across a reset; undo and reset are not moves', same(r.moveSeconds, [12.3, 13.1, 20.1]) && r.movesAllAttempts === 3 && r.activeSeconds === 21, JSON.stringify(r.moveSeconds))
+  check('seconds before the first move', r.secondsToFirstMove === 12.3)
+  const answers = { hard: 3, fun: 4, how: 'worked it out' } as const
+  check('round 2 also needs both new answers', reveal(rate(two, answers)).phase === 'rating' && reveal(rate(two, { ...answers, tedious: 'a bit' })).phase === 'rating')
+  two = reveal(rate(two, { ...answers, tedious: 'a bit', another: 'yes' }))
+  const out = JSON.parse(exportResults(two))
+  check('the export has round, group, timing and the new answers', two.phase === 'reveal' && out.playtest === 2 && out.puzzles === 10 && out.results[0].group === two.entries[0].group &&
+    out.results[0].secondsToFirstMove === 12.3 && out.results[0].moveSeconds.length === 3 && out.results[0].tedious === 'a bit' && out.results[0].another === 'yes')
+  two = finish(next(two), 'gave up')
+  check('giving up without a move: no first move', currentEntry(two).result!.secondsToFirstMove === null && same(currentEntry(two).result!.moveSeconds, []))
 }
 
 console.log(`\n=== SELF-CHECKS: ${passed} passed, ${failed} failed ===`)

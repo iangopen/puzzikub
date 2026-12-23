@@ -1,13 +1,17 @@
 /**
- * playtest.ts — the dev-only play-test (?playtest=1): which puzzles, how time is
- * counted, saving, and exporting. No React. The UI is components/PlaytestPanel.tsx
- * and hooks/usePlaytest.ts ties the two together.
+ * playtest.ts — the dev-only play-test: which puzzles, how time is counted, saving,
+ * and exporting. No React. The UI is components/PlaytestPanel.tsx and
+ * hooks/usePlaytest.ts ties the two together.
+ *
+ *   ?playtest=1  12 puzzles generated on the spot: search against the shipped mix
+ *   ?playtest=2  10 stored search puzzles in four groups (playtestRound2.ts), which
+ *                differ on purpose, to find out what makes one hard
  *
  * Every difficulty number in this project comes from a simulated player. This
- * records what a PERSON does with 12 puzzles, so that those numbers can be
- * checked. Nothing here changes how puzzles are generated.
+ * records what a PERSON does, so that those numbers can be checked. Nothing here
+ * changes how puzzles are generated for the game.
  *
- * TO REMOVE THE MODE: delete the three files above, playtest.verify.ts (and its
+ * TO REMOVE THE MODE: delete the three files above, playtestRound2.*, playtest.verify.ts (and its
  * entry in scripts/verify-all.mjs) and scripts/verify-playtest.mjs, then the
  * `playtest` lines in PlayScreen.tsx, `restore` in usePlayState.ts and RESTORE in
  * playReducer.ts.
@@ -17,30 +21,41 @@ import { boardWork, carefulPlayerCost, idxOf, localFlipRows, onePartition, parti
 import { generatePuzzle } from './generator'
 import type { SavedPlay } from './playReducer'
 
-export const PLAYTEST_KEY = 'puzzikub_playtest'
+export type Round = 1 | 2
 const VERSION = 1
 
-export const isPlaytestUrl = (search: string): boolean => new URLSearchParams(search).get('playtest') === '1'
+/** The round a query string asks for, or null for the normal game. */
+export function playtestRound(search: string): Round | null {
+  const v = new URLSearchParams(search).get('playtest')
+  return v === '1' ? 1 : v === '2' ? 2 : null
+}
 
 // ------------------------------------------------------- picking puzzles ---
 
 /** `search` = searchGenerator.ts; `shipped` = the normal mix every player gets. */
 export interface Slot { source: 'search' | 'shipped'; tier: 'hard' | 'extreme' }
+/** Round 2: what was changed about a puzzle. Sizes and settings are in playtestRound2.ts. */
+export type Group = 'baseline' | 'big' | 'top score' | 'big rack'
 const SLOTS: Slot[] = [
   ...Array.from({ length: 4 }, (): Slot => ({ source: 'search', tier: 'hard' })),
   ...Array.from({ length: 4 }, (): Slot => ({ source: 'search', tier: 'extreme' })),
   ...Array.from({ length: 4 }, (): Slot => ({ source: 'shipped', tier: 'extreme' })),
 ]
-export const PUZZLES = SLOTS.length
+/** Where each round is saved, and how many puzzles it has. */
+export const ROUNDS: Record<Round, { key: string; puzzles: number }> = {
+  1: { key: 'puzzikub_playtest', puzzles: SLOTS.length },
+  2: { key: 'puzzikub_playtest2', puzzles: 10 },
+}
 
-export function shuffledSlots(): Slot[] {
-  const a = [...SLOTS]
+export function shuffled<T>(xs: readonly T[]): T[] {
+  const a = [...xs]
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[a[i], a[j]] = [a[j], a[i]]
   }
   return a
 }
+export const shuffledSlots = (): Slot[] => shuffled(SLOTS)
 
 export interface Measures {
   carefulPlayer: number
@@ -54,9 +69,19 @@ export interface Measures {
 }
 
 export type HowSolved = 'worked it out' | 'trial and error' | 'spotted a pattern'
-export interface Rating { hard: number | null; fun: number | null; how: HowSolved | null; note: string }
+export interface Rating {
+  hard: number | null
+  fun: number | null
+  how: HowSolved | null
+  note: string
+  /** Round 2 only: absent, not null, in round 1. */
+  tedious?: 'no' | 'a bit' | 'yes' | null
+  another?: 'yes' | 'no' | null
+}
 const NO_RATING: Rating = { hard: null, fun: null, how: null, note: '' }
-export const isRated = (r: Rating): boolean => r.hard !== null && r.fun !== null && r.how !== null
+export const NO_RATING_2: Rating = { ...NO_RATING, tedious: null, another: null }
+export const isRated = (r: Rating): boolean =>
+  r.hard !== null && r.fun !== null && r.how !== null && r.tedious !== null && r.another !== null
 
 export interface Result {
   outcome: 'solved' | 'gave up'
@@ -68,9 +93,14 @@ export interface Result {
   movesAllAttempts: number
   undosAllAttempts: number
   activeSeconds: number
+  /** Round 2 only: active seconds on the clock at every move, over all attempts, and
+   * the first of them. A move is timed when the tile lands. Null = no move made. */
+  secondsToFirstMove?: number | null
+  moveSeconds?: number[]
 }
 
 export interface Entry extends Slot {
+  group?: Group
   puzzle: Puzzle
   measures: Measures
   result: Result | null
@@ -81,24 +111,24 @@ export interface Entry extends Slot {
 export function makeEntry(slot: Slot): Entry | null {
   const puzzle = generatePuzzle(slot.tier, slot.source === 'search' ? 'search' : undefined)
   if (!puzzle) return null
+  const measures = measure(puzzle)
+  return measures && { ...slot, puzzle, measures, result: null, rating: NO_RATING }
+}
+
+/** `trials` = careful-player runs; the default is what round 1 used. */
+export function measure(puzzle: Pick<Puzzle, 'grid' | 'rack'>, trials?: number): Measures | null {
   const bag = [...puzzle.grid.flat().filter((t): t is Tile => t !== null), ...puzzle.rack]
   const goal = onePartition(bag)
   if (!goal) return null
   const rows = rowSets(puzzle.grid)
   const work = boardWork(rows, puzzle.rack.map(idxOf), goal)
   return {
-    ...slot,
-    puzzle,
-    measures: {
-      carefulPlayer: Math.round(carefulPlayerCost(bag).mean * 10) / 10,
-      startingRows: work.rows,
-      splitRows: work.split,
-      rowCombinations: work.combinations,
-      localFlipRows: localFlipRows(rows, goal),
-      solutions: partitionCount(bag, 100),
-    },
-    result: null,
-    rating: NO_RATING,
+    carefulPlayer: Math.round(carefulPlayerCost(bag, trials).mean * 10) / 10,
+    startingRows: work.rows,
+    splitRows: work.split,
+    rowCombinations: work.combinations,
+    localFlipRows: localFlipRows(rows, goal),
+    solutions: partitionCount(bag, 100),
   }
 }
 
@@ -126,10 +156,14 @@ export interface Attempt {
   /** Moves and undos made before earlier resets. */
   movesBefore: number
   undosBefore: number
+  /** Round 2 only, see Result. */
+  moveSeconds?: number[]
 }
 
 export interface Session {
   version: number
+  /** Absent = round 1, whose saved sessions are older than this field. */
+  round?: 2
   startedAt: string
   entries: Entry[]
   index: number
@@ -137,21 +171,34 @@ export interface Session {
   attempt: Attempt
 }
 
-const freshAttempt = (p: Puzzle): Attempt => ({
+const freshAttempt = (p: Puzzle, round: Round): Attempt => ({
   play: { grid: p.grid, rack: p.rack, history: [], moves: 0, undos: 0 },
   activeMs: 0, resets: 0, movesBefore: 0, undosBefore: 0,
+  ...(round === 2 && { moveSeconds: [] }),
 })
 
-export const newSession = (entries: Entry[], startedAt = new Date().toISOString()): Session =>
-  ({ version: VERSION, startedAt, entries, index: 0, phase: 'playing', attempt: freshAttempt(entries[0].puzzle) })
+export const roundOf = (s: Session): Round => s.round ?? 1
+
+export const newSession = (entries: Entry[], startedAt = new Date().toISOString(), round: Round = 1): Session => ({
+  version: VERSION, ...(round === 2 && { round }), startedAt, entries, index: 0, phase: 'playing',
+  attempt: freshAttempt(entries[0].puzzle, round),
+})
 
 export const currentEntry = (s: Session): Entry => s.entries[s.index]
 
 const withEntry = (s: Session, change: Partial<Entry>): Session =>
   ({ ...s, entries: s.entries.map((e, i) => (i === s.index ? { ...e, ...change } : e)) })
 
-export const recordPlay = (s: Session, play: SavedPlay): Session =>
-  s.phase === 'playing' ? { ...s, attempt: { ...s.attempt, play } } : s
+/** Is `moves` a move this session has not recorded yet? Then the clock is due first. */
+export const isNewMove = (s: Session, moves: number): boolean => s.phase === 'playing' && moves > s.attempt.play.moves
+
+/** Call with the clock up to date: in round 2 a new move is stamped with it. */
+export function recordPlay(s: Session, play: SavedPlay): Session {
+  if (s.phase !== 'playing') return s
+  const a = s.attempt
+  const stamped = a.moveSeconds && isNewMove(s, play.moves) && { moveSeconds: [...a.moveSeconds, Math.round(a.activeMs / 100) / 10] }
+  return { ...s, attempt: { ...a, play, ...stamped } }
+}
 
 export const addTime = (s: Session, ms: number): Session =>
   s.phase === 'playing' && ms > 0 ? { ...s, attempt: { ...s.attempt, activeMs: s.attempt.activeMs + ms } } : s
@@ -175,7 +222,7 @@ export function recordReset(s: Session): Session {
 
 export function finish(s: Session, outcome: Result['outcome']): Session {
   if (s.phase !== 'playing') return s
-  const { play, activeMs, resets, movesBefore, undosBefore } = s.attempt
+  const { play, activeMs, resets, movesBefore, undosBefore, moveSeconds } = s.attempt
   return {
     ...withEntry(s, {
       result: {
@@ -186,6 +233,7 @@ export function finish(s: Session, outcome: Result['outcome']): Session {
         movesAllAttempts: movesBefore + play.moves,
         undosAllAttempts: undosBefore + play.undos,
         activeSeconds: Math.round(activeMs / 1000),
+        ...(moveSeconds && { secondsToFirstMove: moveSeconds[0] ?? null, moveSeconds }),
       },
     }),
     phase: 'rating',
@@ -201,7 +249,7 @@ export const reveal = (s: Session): Session =>
 export function next(s: Session): Session {
   if (s.phase !== 'reveal') return s
   if (s.index + 1 === s.entries.length) return { ...s, phase: 'done' }
-  return { ...s, index: s.index + 1, phase: 'playing', attempt: freshAttempt(s.entries[s.index + 1].puzzle) }
+  return { ...s, index: s.index + 1, phase: 'playing', attempt: freshAttempt(s.entries[s.index + 1].puzzle, roundOf(s)) }
 }
 
 // ---------------------------------------------------------------- timing ---
@@ -228,32 +276,33 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 /** False if the browser refused (private mode, storage full). */
 export function saveSession(s: Session, store: Store = localStorage): boolean {
-  try { store.setItem(PLAYTEST_KEY, JSON.stringify(s)); return true } catch { return false }
+  try { store.setItem(ROUNDS[roundOf(s)].key, JSON.stringify(s)); return true } catch { return false }
 }
 
-/** The saved session, or null if there is none or it cannot be used. */
-export function loadSession(store: Store = localStorage): Session | null {
+/** The saved session of a round, or null if there is none or it cannot be used. */
+export function loadSession(round: Round, store: Store = localStorage): Session | null {
   try {
-    const s = JSON.parse(store.getItem(PLAYTEST_KEY) ?? 'null') as Session | null
-    const usable = s?.version === VERSION && s.entries.length === PUZZLES && !!s.entries[s.index]?.puzzle &&
+    const s = JSON.parse(store.getItem(ROUNDS[round].key) ?? 'null') as Session | null
+    const usable = s?.version === VERSION && roundOf(s) === round && s.entries.length === ROUNDS[round].puzzles && !!s.entries[s.index]?.puzzle &&
       ['playing', 'rating', 'reveal', 'done'].includes(s.phase) &&
       Array.isArray(s.attempt.play.grid) && Array.isArray(s.attempt.play.rack) && Array.isArray(s.attempt.play.history)
     return usable ? s : null
   } catch { return null }
 }
 
-export function clearSession(store: Store = localStorage): void {
-  try { store.removeItem(PLAYTEST_KEY) } catch { /* nothing to clear */ }
+export function clearSession(round: Round, store: Store = localStorage): void {
+  try { store.removeItem(ROUNDS[round].key) } catch { /* nothing to clear */ }
 }
 
 // ------------------------------------------------------------- exporting ---
 
-const face = (t: Tile | null): string => (t ? `${t.n}${t.c}` : '.')
+export const face = (t: Tile | null): string => (t ? `${t.n}${t.c}` : '.')
 
 /** Finished puzzles only: the ones still to come would give their source away. */
 export function exportResults(s: Session, exportedAt = new Date().toISOString()): string {
   const results = s.entries.flatMap((e, i) => e.result ? [{
     position: i + 1,
+    ...(e.group && { group: e.group }),
     source: e.source,
     archetypeId: e.puzzle.archetypeId ?? null,
     tier: e.tier,
@@ -264,7 +313,7 @@ export function exportResults(s: Session, exportedAt = new Date().toISOString())
     board: e.puzzle.grid.map(r => r.map(face).join(' ')),
     rack: e.puzzle.rack.map(face).join(' '),
   }] : [])
-  return JSON.stringify({ playtest: VERSION, startedAt: s.startedAt, exportedAt, puzzles: s.entries.length, finished: results.length, results }, null, 2)
+  return JSON.stringify({ playtest: roundOf(s), startedAt: s.startedAt, exportedAt, puzzles: s.entries.length, finished: results.length, results }, null, 2)
 }
 
 /** Copy, falling back to a hidden textarea: over plain http (a phone on the local

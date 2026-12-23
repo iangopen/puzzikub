@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState, type CSSProperties } from 'react'
 import type { Playtest } from '../hooks/usePlaytest'
-import { copyText, currentEntry, exportResults, isRated, PUZZLES, solutionOf, type Entry, type HowSolved } from '../lib/playtest'
+import { formatBoardScale, NAV_SPACE } from '../lib/boardScale'
+import { copyText, currentEntry, exportResults, isRated, ROUNDS, solutionOf, type Entry, type HowSolved } from '../lib/playtest'
 import { TileStyleContext } from '../lib/themes'
 import { HoverBtn } from './HoverBtn'
 import { TileFace } from './TileFace'
@@ -10,6 +11,9 @@ const HOW: { value: HowSolved; label: string }[] = [
   { value: 'trial and error', label: 'Mostly trial and error' },
   { value: 'spotted a pattern', label: 'Spotted a pattern right away' },
 ]
+const words = <T extends string>(...xs: T[]) => xs.map(x => ({ value: x, label: x[0].toUpperCase() + x.slice(1) }))
+const TEDIOUS = words('no', 'a bit', 'yes')
+const ANOTHER = words('yes', 'no')
 const FIVE = [1, 2, 3, 4, 5].map(n => ({ value: n, label: String(n) }))
 
 const small: CSSProperties = { fontSize: 13, color: 'var(--text-secondary)' }
@@ -17,7 +21,7 @@ const text: CSSProperties = { fontSize: 14, color: 'var(--text-primary)' }
 const card: CSSProperties = { background: 'var(--surface)', border: '0.5px solid var(--border)', borderRadius: 12, padding: 16, margin: '0 0 16px' }
 const cell: CSSProperties = { padding: '4px 10px 4px 0', textAlign: 'left', whiteSpace: 'nowrap' }
 
-const sourceName = (e: Entry): string => (e.source === 'search' ? 'Search generator' : 'Normal mix')
+const sourceName = (e: Entry): string => e.group ? words(e.group)[0].label : e.source === 'search' ? 'Search generator' : 'Normal mix'
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 const outcome = (e: Entry): string => (e.result?.outcome === 'solved' ? 'solved' : 'gave up')
 
@@ -106,11 +110,14 @@ function Solution({ entry }: { entry: Entry }) {
 
 /**
  * Everything the play-test adds to the screen except the Give up button. It sits
- * where the difficulty pills are. Source, tier and par appear only after the
- * questions are answered, because knowing them would sway the answers.
+ * where the difficulty pills are. Source or group, tier and par appear only after
+ * the questions are answered, because knowing them would sway the answers.
+ * `reducedTo` = the board scale, if this mode shows it smaller than the setting.
  */
-export function PlaytestPanel({ pt }: { pt: Playtest }) {
+export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: number | null }) {
   const { session } = pt
+  const total = ROUNDS[pt.round ?? 1].puzzles
+  const second = pt.round === 2
   /** The last copy, and how many results it held: out of date once there are more. */
   const [copied, setCopied] = useState<{ message: string; finished: number } | null>(null)
   const [manual, setManual] = useState<string | null>(null)
@@ -118,15 +125,22 @@ export function PlaytestPanel({ pt }: { pt: Playtest }) {
   // Give up is below the board, so on a phone the questions would open off screen.
   const phase = session?.phase
   useEffect(() => { if (phase && phase !== 'playing') window.scrollTo(0, 0) }, [phase])
+  // Round 2 boards can be so tall that the pinned rack covers the last rows, so each
+  // puzzle starts with the first row just under the navigation bar, which is pinned too.
+  const index = session?.index
+  useEffect(() => {
+    const first = second && phase === 'playing' && document.querySelector('[data-cell]')
+    if (first) window.scrollBy(0, first.getBoundingClientRect().top - NAV_SPACE)
+  }, [second, phase, index])
 
-  if (!session) return <div style={{ ...small, padding: '20px 0' }}>{`Preparing puzzles… ${pt.made} of ${PUZZLES}`}</div>
+  if (!session) return <div style={{ ...small, padding: '20px 0' }}>{`Preparing puzzles… ${pt.made} of ${total}`}</div>
 
   const finished = session.entries.filter(e => e.result).length
   const copy = async () => {
     const json = exportResults(session)
     const ok = await copyText(json)
     setManual(ok ? null : json)
-    setCopied({ message: ok ? `Copied ${finished} of ${PUZZLES}` : 'Copying failed. Copy this text instead:', finished })
+    setCopied({ message: ok ? `Copied ${finished} of ${total}` : 'Copying failed. Copy this text instead:', finished })
   }
   const e = currentEntry(session)
 
@@ -134,7 +148,7 @@ export function PlaytestPanel({ pt }: { pt: Playtest }) {
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, margin: '16px 0', minHeight: 25 }}>
         <span style={{ ...text, fontWeight: 600, flex: 1 }}>
-          {session.phase === 'done' ? 'All puzzles finished' : `Puzzle ${session.index + 1} of ${PUZZLES}`}
+          {session.phase === 'done' ? 'All puzzles finished' : `Puzzle ${session.index + 1} of ${total}`}
         </span>
         <HoverBtn onClick={copy} disabled={finished === 0}>Copy results</HoverBtn>
         <ConfirmBtn label="Start over" confirm="Erase everything?" onConfirm={() => { setCopied(null); pt.startOver() }} />
@@ -148,15 +162,23 @@ export function PlaytestPanel({ pt }: { pt: Playtest }) {
       )}
       {!pt.saved && <div style={{ ...small, color: '#A32D2D', margin: '0 0 12px' }}>This browser is not saving your progress. Copy the results before you close the page.</div>}
 
+      {session.phase === 'playing' && reducedTo !== null && (
+        <div style={{ ...small, margin: '0 0 12px' }}>{`Shown at ${formatBoardScale(reducedTo)} to make room for tall boards in this window.`}</div>
+      )}
+
       {session.phase === 'rating' && (
         <div style={card}>
           <div style={{ ...text, fontWeight: 600, marginBottom: 14 }}>
             {e.result?.outcome === 'solved' ? `Solved in ${e.result.moves} moves.` : 'You gave up on this one.'}
           </div>
           {e.result?.outcome === 'gave up' && <Solution key={session.index} entry={e} />}
-          <Pills question="How hard was it?" hint="1 very easy, 5 very hard" options={FIVE} value={e.rating.hard} onPick={hard => pt.rate({ hard })} />
+          <Pills question="How hard was it?" hint={second ? '1 instant, 3 had to think, 5 nearly gave up' : '1 very easy, 5 very hard'} options={FIVE} value={e.rating.hard} onPick={hard => pt.rate({ hard })} />
           <Pills question="How fun was it?" hint="1 not at all, 5 very" options={FIVE} value={e.rating.fun} onPick={fun => pt.rate({ fun })} />
           <Pills question="How did you get there?" options={HOW} value={e.rating.how} onPick={how => pt.rate({ how })} />
+          {second && <>
+            <Pills question="Did it feel tedious?" options={TEDIOUS} value={e.rating.tedious ?? null} onPick={tedious => pt.rate({ tedious })} />
+            <Pills question="Would you play another like this?" options={ANOTHER} value={e.rating.another ?? null} onPick={another => pt.rate({ another })} />
+          </>}
           <input
             aria-label="Note"
             placeholder="Note (optional)"
@@ -178,7 +200,7 @@ export function PlaytestPanel({ pt }: { pt: Playtest }) {
         <div style={card}>
           <div style={{ ...text, fontWeight: 600, marginBottom: 6 }}>{`${sourceName(e)}, ${e.tier}, par ${e.puzzle.optimalMoves}`}</div>
           <div style={{ ...small, marginBottom: 14 }}>{`You ${e.result.outcome === 'solved' ? 'solved it in' : 'gave up after'} ${e.result.moves} moves and ${clock(e.result.activeSeconds)}.`}</div>
-          <MainBtn onClick={pt.next}>{session.index + 1 === PUZZLES ? 'See results' : 'Next'}</MainBtn>
+          <MainBtn onClick={pt.next}>{session.index + 1 === total ? 'See results' : 'Next'}</MainBtn>
         </div>
       )}
 
@@ -186,12 +208,12 @@ export function PlaytestPanel({ pt }: { pt: Playtest }) {
         <div style={{ ...card, overflowX: 'auto' }}>
           <table style={{ ...small, borderCollapse: 'collapse' }}>
             <thead>
-              <tr>{['#', 'Source', 'Tier', 'Result', 'Moves', 'Par', 'Time', 'Hard', 'Fun', 'How'].map(h => <th key={h} style={cell}>{h}</th>)}</tr>
+              <tr>{['#', second ? 'Group' : 'Source', 'Tier', 'Result', 'Moves', 'Par', 'Time', 'Hard', 'Fun', 'How', ...(second ? ['Tedious', 'Another'] : [])].map(h => <th key={h} style={cell}>{h}</th>)}</tr>
             </thead>
             <tbody>
               {session.entries.map((x, i) => x.result && (
                 <tr key={i}>
-                  {[i + 1, sourceName(x), x.tier, outcome(x), x.result.moves, x.puzzle.optimalMoves, clock(x.result.activeSeconds), x.rating.hard, x.rating.fun, x.rating.how]
+                  {[i + 1, sourceName(x), x.tier, outcome(x), x.result.moves, x.puzzle.optimalMoves, clock(x.result.activeSeconds), x.rating.hard, x.rating.fun, x.rating.how, ...(second ? [x.rating.tedious, x.rating.another] : [])]
                     .map((v, k) => <td key={k} style={cell}>{v}</td>)}
                 </tr>
               ))}
