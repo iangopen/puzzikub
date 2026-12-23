@@ -1077,3 +1077,47 @@ independent: one big puzzle has the highest score of all. Compare time and ratin
 score of each puzzle, not only group with group. Round 1 measured the score with 40 runs, so
 its scores are noisier. With two or three puzzles per group only a large effect can show.
 `secondsToFirstMove` and `moveSeconds` tell thinking apart from moving tiles about.
+
+## 12. Touching sets and the wide board (2026-12-23, branch `board-layout`)
+
+The same 1,200 random seeds on `search-generator` (fdef6ff) and on this branch: 200 puzzles per
+tier from the normal mix, 200 search puzzles per search tier. Each cell is before → after.
+Pixels at 100%. Timing: 8 processes at once on a 20-thread PC, both versions the same way.
+
+| tier, archetype | n | rows x cols | median px | wide>=tall | par min/med/max | p50/p95 ms |
+|---|---|---|---|---|---|---|
+| **easy, all** | 200 | 6-7x7-8 → 3-4x9-12 | 442x410 → 650x218 | 51% → 100% | 8/10/11 → 8/8/11 | 261/427 → 240/335 |
+| easy groups-to-runs | 102 | 6x8 → 3x12 | 442x410 → 650x218 | 100% → 100% | 8/10/10 → 8/10/11 | 213/245 → 196/219 |
+| easy runs-to-groups | 98 | 7x7 → 4x9 | 390x474 → 494x282 | 0% → 100% | 10/11/11 → 8/8/8 | 376/450 → 292/342 |
+| **medium, all** | 200 | 6-10x6-12 → 4-5x9-12 | 494x538 → 650x282 | 55% → 100% | 9/12/15 → 7/10/14 | 269/389 → 285/331 |
+| medium chain | 41 | 10x6 → 5x12 | 338x666 → 650x346 | 0% → 100% | 9/9/9 → 7/7/9 | 329/354 → 317/347 |
+| medium cut-point | 56 | 8x12 → 5x12 | 650x538 → 650x346 | 100% → 100% | 12/12/12 → 10/10/12 | 234/266 → 296/322 |
+| medium groups-to-runs | 53 | 6x9 → 4x12 | 494x410 → 650x282 | 100% → 100% | 10/12/13 → 10/12/14 | 263/278 → 210/222 |
+| medium runs-to-groups | 50 | 8x8 → 4x9 | 442x538 → 494x282 | 0% → 100% | 14/14/15 → 10/10/10 | 377/396 → 281/293 |
+| **hard, all** | 200 | 7-9x8-10 → 5x9-12 | 494x538 → 494x346 | 48% → 100% | 11/14/17 → 10/14/18 | 374/429 → 313/389 |
+| hard groups-to-runs | 49 | 7x10 → 5x12 | 546x474 → 650x346 | 100% → 100% | 15/16/17 → 15/16/18 | 417/434 → 381/399 |
+| hard runs-to-groups | 61 | 9x9 → 5x9 | 494x602 → 494x346 | 0% → 100% | 14/14/14 → 14/14/14 | 383/439 → 317/326 |
+| hard runs-to-groups-composed | 30 | 8x9 → 5x9 | 494x538 → 494x346 | 0% → 100% | 12/12/12 → 11/12/12 | 286/300 → 288/314 |
+| hard runs-to-groups-decoy | 46 | 7x9 → 5x9 | 494x474 → 494x346 | 100% → 100% | 11/12/12 → 10/11/12 | 330/378 → 283/304 |
+| hard runs-to-groups-redherring | 14 | 7-8x8-9 → 5x9 | 494x538 → 494x346 | 0% → 100% | 11/14/14 → 11/12/13 | 322/360 → 290/312 |
+| **extreme, all** | 200 | 8-10x10-11 → 5-6x9-12 | 546x602 → 546x346 | 46% → 100% | 14/17/20 → 11/15/20 | 371/503 → 288/433 |
+| extreme groups-to-runs | 25 | 8x11 → 5x12 | 598x538 → 650x346 | 100% → 100% | 18/19/20 → 17/19/20 | 500/529 → 431/470 |
+| extreme runs-to-groups | 20 | 10x10 → 5x10 | 546x666 → 546x346 | 0% → 100% | 17/17/17 → 16/16/17 | 433/494 → 356/373 |
+| extreme runs-to-groups-composed | 41 | 9-10x10-11 → 6x9-10 | 546x602 → 494x410 | 0% → 100% | 15/15/19 → 12/12/13 | 333/371 → 270/306 |
+| extreme runs-to-groups-decoy | 66 | 8x10 → 5x9 | 546x538 → 494x346 | 100% → 100% | 14/15/16 → 11/14/16 | 359/398 → 280/301 |
+| extreme runs-to-groups-redherring | 48 | 9-10x10-11 → 6x9-10 | 598x666 → 546x410 | 0% → 100% | 18/19/20 → 14/15/16 | 393/436 → 292/323 |
+| hard search | 200 | 8-10x7 → 5-6x12 | 390x538 → 650x346 | 0% → 100% | 8/12/23 → 7/13/24 | 758/873 → 635/726 |
+| extreme search | 200 | 10-13x7 → 6-8x12 | 390x666 → 650x410 | 0% → 100% | 9/15/26 → 8/16/25 | 760/860 → 654/707 |
+
+After: 0 of 1,200 can be won without moving a tile, and all 1,200 pars are reached by replay.
+
+- **Two things move par, in opposite directions.** Sets may touch: more routes win, so par falls.
+  The builder's own board has one set per row; on the wide one, sets stand elsewhere: par of
+  most groups-to-runs, extreme decoys and search puzzles is one or two higher there. `boardLayout.verify.ts` prints
+  par on both boards under the new rule.
+- Every tempting rack tile of the trap layers kept its spot (449 before and after). In search
+  puzzles fewer rack tiles can be laid straight onto a set (201 → 121), because a set
+  against the edge has no free cell on that side.
+- The planner had to change. Its layouts now fill whole rows, and a search that only moved a
+  set into a free place missed the best route on 7 of 23 extreme decoys. Sets now push each other
+  along the row: 0 of 23, in the same time.

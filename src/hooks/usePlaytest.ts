@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { scaleToFit, type BoardScale } from '../lib/boardScale'
+import { scaleToFit, wideBoardFits, type BoardScale } from '../lib/boardScale'
 import {
   ActiveClock, addTime, clearSession, currentEntry, finish, isNewMove, loadSession, makeEntry, newSession, next, ROUNDS,
   rate, recordPlay, recordReset, reveal, saveSession, shuffledSlots, TICK_MS,
@@ -51,7 +51,7 @@ export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlay
       const old = entries.length === 0 ? loadSession(round) : null
       if (old) { show(old); return }
       if (round === 2) { show(newSession(round2Entries(), undefined, 2)); return }
-      const e = makeEntry(slots[entries.length])
+      const e = makeEntry(slots[entries.length], wideBoardFits(window.innerWidth))
       if (e) entries.push(e)
       setMade(entries.length)
       if (entries.length === ROUNDS[round].puzzles) show(newSession(entries))

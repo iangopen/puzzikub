@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import type { Puzzle, Screen } from '../types'
+import { wideBoardFits } from '../lib/boardScale'
 import { generatePuzzle } from '../lib/generator'
 import { NavBar } from '../components/NavBar'
 
@@ -103,7 +104,7 @@ export function LibraryScreen({ puzzles, onPlay, onEdit, onSaveGenerated, onDele
         <div style={genRowStyle}>
           <span style={{ fontSize: 11, color: '#999' }}>Generate:</span>
           {DIFFS.map(d => (
-            <button key={d} style={smallBtn()} onClick={() => { const p = generatePuzzle(d); if (p) onSaveGenerated(p) }}>
+            <button key={d} style={smallBtn()} onClick={() => { const p = generatePuzzle(d, undefined, wideBoardFits(window.innerWidth)); if (p) onSaveGenerated(p) }}>
               {d[0].toUpperCase() + d.slice(1)}
             </button>
           ))}

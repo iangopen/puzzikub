@@ -108,8 +108,8 @@ export interface Entry extends Slot {
 }
 
 /** Generate the puzzle for one slot (up to about half a second), or null. */
-export function makeEntry(slot: Slot): Entry | null {
-  const puzzle = generatePuzzle(slot.tier, slot.source === 'search' ? 'search' : undefined)
+export function makeEntry(slot: Slot, wide = true): Entry | null {
+  const puzzle = generatePuzzle(slot.tier, slot.source === 'search' ? 'search' : undefined, wide)
   if (!puzzle) return null
   const measures = measure(puzzle)
   return measures && { ...slot, puzzle, measures, result: null, rating: NO_RATING }

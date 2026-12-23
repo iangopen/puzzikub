@@ -26,6 +26,8 @@
  * Pure module: no React imports, per the architecture rule.
  */
 
+import { WIDE_COLS } from './boardLayout'
+
 export const BASE_TILE_W = 46
 export const BASE_TILE_H = 58
 export const BASE_GAP = 6
@@ -100,3 +102,13 @@ export function boardWidth(cols: number, scale: number): number {
   const m = tileMetrics(scale)
   return cols * m.w + (cols - 1) * m.gap + m.pad * 2
 }
+
+/** Side padding of the page around the board (PlayScreen.tsx), both sides together. */
+const PAGE_PADDING = 40
+
+/**
+ * Does a page `width` px wide hold the wide starting board (boardLayout.ts) at 75%? If
+ * not, 12 columns would have to be panned sideways, and the puzzle keeps one set per row.
+ * Asked once, when a puzzle is created: par belongs to the board it was made with.
+ */
+export const wideBoardFits = (width: number): boolean => boardWidth(WIDE_COLS, 0.75) + PAGE_PADDING <= width

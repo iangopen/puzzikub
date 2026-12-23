@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. Play-test round 2, `?playtest=2` (dev only), is ready for Ian to play; round 1 is done. Par is now corrected for every generated puzzle (the live site still shows the old, too high numbers).*
+*Last updated: 2026-12-23 — on branch `board-layout` (off `search-generator`, NOT merged, NOT deployed): sets may touch, and generated puzzles get a wide board. Everything on `search-generator` is in it too. The live site has none of this.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,7 +16,7 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 15 engine harnesses + verify:mobile + verify:library + verify-par  (~8 min)
+npm run verify        build + lint + 17 engine harnesses + verify:mobile + verify:library + verify-par + verify-board  (~8 min)
 npm run verify:full   the same + valueGroupPlanner                                  (~10 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
@@ -399,12 +399,18 @@ export function isValidGroup(tiles: Tile[]): boolean
 export function validateGrid(grid: Grid): boolean
 export function getInvalidCells(grid: Grid): Set<string>
 export function getNewlyValidCells(prevGrid: Grid, newGrid: Grid): Set<string>
+export function splitStrip(tiles: Tile[]): { sets: [number, number][]; loose: number[] }
+export function boardSets(grid: Grid): Tile[][]
 ```
 **Coverage is HORIZONTAL-ONLY** (corrected in the generator-audit session by
 reading `validator.ts`; this section used to say "either direction", which the
-code has not done for a long time): a tile is valid only if its maximal
-contiguous segment within its own ROW is a valid run or group of length ≥3.
-Vertical adjacency means nothing. **On the board a run must read ascending, left to
+code has not done for a long time). Vertical adjacency means nothing.
+**Sets may touch (since 2026-12-23):** an unbroken strip of tiles in a ROW is valid if it can
+be cut into valid sets that use every tile. ***`splitStrip` is the only place that rule
+lives.*** The win, the error marking, the lock-in, `boardSets` (which sets stand on a board)
+and `obviousSpots` all call it; never test a whole strip with `isOrderedRun || isValidGroup`
+again. It is a DP because the first cut that fits can be wrong (`5b 5k 5a 5r 6r 7r`), and its
+tie-break is fixed so that the marking does not flicker. **On the board a run must read ascending, left to
 right** (`isOrderedRun`, pinned by `runOrder.verify.ts`); `isValidRun` stays order-free
 because the solver and builders reason about bags. Win condition: `rack.length === 0 && validateGrid(grid)` —
 no bag-based fallback, ever.
@@ -819,6 +825,9 @@ src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter] [th
 src/lib/searchGenerator.ts   the SEARCH generator (dev flag only, hard + extreme)
 src/lib/setGoalPlanner.ts    shortest route found for any list of goal sets, any number
                              of duplicates. generator.ts `shortestRoute` runs it for par
+src/lib/boardLayout.ts       layOutWide: the wide starting board. generatePuzzle runs it for every
+                             builder, checks again that no win exists without moving a tile, then
+                             sets par. The builders keep their own one-set-per-row grids
 src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
 src/lib/playtest.ts          ?playtest=1 and 2 (dev only): puzzles, timing, saving, export.
                              UI in components/PlaytestPanel.tsx, glue in
@@ -827,6 +836,8 @@ src/lib/playtestRound2.ts    round 2: groups, order, and the checks a stored puz
                              playtestRound2.json = the ten puzzles (SPOILERS, do not print),
                              drawn by `npx tsx src/lib/playtestRound2.build.ts --replace`
 ```
+**Touching sets and the wide board in a browser — `node scripts/verify-board.mjs`** (13 checks by
+mouse, 13 by touch at 390px; part of `npm run verify`; `SHOTS=1` saves screenshots).
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
 LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
@@ -867,12 +878,17 @@ src/lib/dragIdentity.verify.ts      29
 src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proof,
                                           invariants, replay, pinned par, and
                                           four broken variants that must fail)
-src/lib/runOrder.verify.ts           15   (a run must read ascending on the board)
+src/lib/touchingSets.verify.ts       42   (splitStrip vs brute force on all 16.7 million strips of up
+                                          to 6 tiles and 400,000 longer ones; existsNoRelocationWin
+                                          vs brute force on 3,000 boards; ~15 s, child processes)
+src/lib/boardLayout.verify.ts        24   (the wide board on 1,200 puzzles, and its table; 1-2 min,
+                                          child processes. Arg = another first seed)
+src/lib/runOrder.verify.ts           16   (a run must read ascending on the board)
 src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier from fixed
                                           seeds: reached by replay, beaten by a much longer
                                           search on at most 5%. ~80 s over child processes.
                                           Arg = another first seed)
-src/lib/playtest.verify.ts            63   (both rounds; the ten stored puzzles; 4/4/4 split, save and restore, hidden time,
+src/lib/playtest.verify.ts            64   (both rounds; the ten stored puzzles; 4/4/4 split, save and restore, hidden time,
                                           export, localFlipRows on hand-made puzzles)
 src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
                                           solution, trick fails, no win without moving
@@ -889,6 +905,39 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-23 — touching sets + wide board (branch `board-layout`, off `search-generator` fdef6ff): NOT merged, NOT deployed
+Table (size, par and timing before and after): **`GENERATOR_AUDIT.md` §12**.
+
+**The rule:** sets in a row may touch (`splitStrip`, see Validator above). **The board:**
+12 columns, two sets per row, one from each edge, the longest with the shortest, at least one
+empty row and room for every solution. Where pairing saves no row (all runs-to-groups boards
+and their traps) one set stays on each row, with a free cell on both sides so that a tempting
+rack tile still has its spot, and the empty rows are gone.
+
+**Verified (real output):**
+- 1,200 puzzles: 0 won without moving a tile, every par reached by replay, all at least as wide as tall.
+- Mouse and touch: a win with sets touching, the right tiles marked, Undo back to the start.
+- The old `existsNoRelocationWin` missed 295 wins on 3,000 small boards; the new one none.
+
+**Do not break:**
+- Starting boards never have touching sets. `layOutWide` keeps a gap.
+- The layout is chosen once, when a puzzle is created (`wideBoardFits`, page under 539 px = one
+  set per row). Par belongs to that board, so never lay a puzzle out again later.
+- A builder's `minMoves` counts for its own grid only, so it may not lower par on a wide board.
+- `planSetGoal` must be able to PUSH sets along a row. The best routes now fill whole rows with
+  three sets; without pushing it missed them on 7 of 23 extreme decoys.
+
+**Open:**
+- Par fell on many template puzzles: median easy runs-to-groups 11 → 8, medium 14 → 10, chain
+  9 → 7. Whether they are also easier to play has not been tested. Difficulty was out of scope.
+- In search puzzles fewer rack tiles can be laid straight onto a set (201 → 121 in 400 puzzles),
+  because a set against the edge has no free cell on that side.
+- Three of the ten stored round 2 puzzles (5, 6 and 10) now have a route one move shorter than
+  their stored par. The numbers were left alone so that all round 2 results use one par.
+- Par can still be one too high: 3 of 100 medium puzzles, all cut-point.
+- `desktop.png`, `phone.png` and `neon.png` in the README still show the old boards
+  (`node scripts/screenshots.mjs` makes new ones).
+
 ### 2026-12-23 — play-test round 2 (branch `search-generator`): NOT merged, NOT deployed
 **Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=2
 Ten stored puzzles: 3 baseline, 3 big, 2 top score, 2 big rack. Round 1 results, the groups

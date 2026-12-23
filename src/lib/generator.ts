@@ -2,11 +2,14 @@ import type { Difficulty, Puzzle, Tile } from '../types'
 import {
   buildChain, buildChainVariant, buildComposed, buildComposedVariant, buildCutPoint, buildDecoy, buildDecoyVariant,
   buildRedHerring, buildRedHerringVariant, buildGroupsToRuns, buildRunsToGroups, type ArchetypeType, type ArchetypeResult,
+  existsNoRelocationWin,
 } from './archetypes'
+import { layOutWide } from './boardLayout'
 import { idxOf, partitions } from './difficultyProxy'
 import type { Drop } from './mixedGoalPlanner'
 import { buildSearch, replay } from './searchGenerator'
 import { planSetGoal } from './setGoalPlanner'
+import { boardSets } from './validator'
 
 const BUILDERS: Record<ArchetypeType, (diff: Difficulty) => ReturnType<typeof buildGroupsToRuns>> = {
   'groups-to-runs': buildGroupsToRuns,
@@ -111,6 +114,16 @@ const RANK_STEPS = 700_000
 const SEARCHES = 16
 const SEARCH_STEPS = 60_000
 
+type Table = Pick<Puzzle, 'grid' | 'rack'>
+
+/** Every solution of a puzzle (up to MAX_SOLUTIONS), each a list of sets. The tiles are
+ * for reading number and colour; their ids are not the board's. */
+function solutions({ grid, rack }: Table): Tile[][][] {
+  const bag = [...grid.flat().filter((t): t is Tile => t !== null), ...rack]
+  const tiles = new Map(bag.map(t => [idxOf(t), t]))
+  return partitions(bag, MAX_SOLUTIONS).map(p => p.map(s => s.map(i => tiles.get(i)!)))
+}
+
 /**
  * The shortest route to a win that the planner finds, over every solution of the
  * puzzle: the player may finish with any of them. A route counts only if it wins in
@@ -120,9 +133,7 @@ const SEARCH_STEPS = 60_000
  * The search is a heuristic, so a shorter route may still exist (par.verify.ts
  * measures how often a much longer search finds one).
  */
-export function shortestRoute({ grid, rack }: Pick<Puzzle, 'grid' | 'rack'>): Drop[] | null {
-  const bag = [...grid.flat().filter((t): t is Tile => t !== null), ...rack]
-  const tiles = new Map(bag.map(t => [idxOf(t), t])) // the planner reads number and colour only
+export function shortestRoute({ grid, rack }: Table, goals = solutions({ grid, rack })): Drop[] | null {
   let best: Drop[] | null = null
   const plan = (goal: Tile[][], seed: number, steps: number): number => {
     const route = planSetGoal(grid, rack, goal, steps, seed)
@@ -133,7 +144,6 @@ export function shortestRoute({ grid, rack }: Pick<Puzzle, 'grid' | 'rack'>): Dr
     }
     return route.moves
   }
-  let goals = partitions(bag, MAX_SOLUTIONS).map(p => p.map(s => s.map(i => tiles.get(i)!)))
   if (goals.length > 1) {
     const steps = 4 * Math.floor(Math.min(40_000, RANK_STEPS / goals.length) / 4) // the planner wants a multiple of 4
     const rank = new Map(goals.map(g => [g, plan(g, 1, steps)]))
@@ -143,18 +153,43 @@ export function shortestRoute({ grid, rack }: Pick<Puzzle, 'grid' | 'rack'>): Dr
   return best
 }
 
+/** Layouts tried for one puzzle, and puzzles tried, before giving up. */
+const LAYOUTS = 5
+const PUZZLES = 10
+
 /**
- * A new puzzle, with par set HERE for every builder: the shortest route found, or the
- * builder's own number if that is lower. The builders plan towards one kind of layout
- * (their `minMoves`), which put par up to 13 moves too high.
+ * A new puzzle, with its board laid out and par set HERE for every builder.
+ *
+ * `wide` puts the sets on the wide board (boardLayout.ts); false keeps the builder's
+ * one set per row, for screens where `wideBoardFits` says no. The choice is part of the
+ * puzzle, because par depends on it. Two sets on a row have a gap between them that rack
+ * tiles may fill, so the builder's proof that no win exists without moving a tile does
+ * not carry over: it is checked again on the final board.
+ *
+ * Par is the shortest route found on the final board. The builders' own `minMoves` aims
+ * at one kind of layout on their own board, which put par up to 13 moves too high; it
+ * counts only while the board is still theirs.
  */
-export function generatePuzzle(diff: Difficulty, forceType?: ForceType): Puzzle | null {
-  const p = drawPuzzle(diff, forceType)
-  return p && { ...p, optimalMoves: Math.min(p.optimalMoves, shortestRoute(p)?.length ?? Infinity) }
+export function generatePuzzle(diff: Difficulty, forceType?: ForceType, wide = true): Puzzle | null {
+  for (let i = 0; i < PUZZLES; i++) {
+    const p = drawPuzzle(diff, forceType)
+    if (!p) return null
+    if (!wide) return { ...p, optimalMoves: Math.min(p.optimalMoves, shortestRoute(p)?.length ?? Infinity) }
+    const goals = solutions(p)
+    const sizes = goals.map(g => g.map(s => s.length))
+    for (let j = 0; j < LAYOUTS; j++) {
+      const grid = layOutWide(boardSets(p.grid), sizes)
+      const easy = existsNoRelocationWin(grid, p.rack)
+      if (easy.win || easy.exhausted) continue
+      const route = shortestRoute({ grid, rack: p.rack }, goals)
+      if (route) return { ...p, grid, optimalMoves: route.length }
+    }
+  }
+  return null
 }
 
 /**
- * The puzzle itself, still with the builder's own move count. The app never calls
+ * The puzzle itself, still with the builder's own board and move count. The app never calls
  * this; harnesses that draw hundreds of puzzles only to look at the board do.
  *
  * Direction is chosen ~50/50 per puzzle so players meet both across a session.

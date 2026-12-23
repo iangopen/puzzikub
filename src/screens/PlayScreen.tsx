@@ -4,7 +4,7 @@ import { useDrag } from '../hooks/useDrag'
 import { usePlaytest } from '../hooks/usePlaytest'
 import { generatePuzzle, isForceType } from '../lib/generator'
 import { playtestRound } from '../lib/playtest'
-import type { BoardScale } from '../lib/boardScale'
+import { wideBoardFits, type BoardScale } from '../lib/boardScale'
 import { getNewlyValidCells } from '../lib/validator'
 import { playPlace, playLockIn, playError, playWinFanfare } from '../lib/audio'
 import { Board } from '../components/Board'
@@ -226,7 +226,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
     onSavedPuzzleCleared?.()
     setGenFailed(false)
     for (let i = 0; i < 5; i++) {
-      const p = generatePuzzle(d, forceType)
+      const p = generatePuzzle(d, forceType, wideBoardFits(window.innerWidth))
       if (p) {
         loadPuzzle(p); setCurrentPuzzle(p)
         // Console-only confirmation that the forced variant really was built.

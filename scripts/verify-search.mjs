@@ -94,12 +94,12 @@ try {
     await openPlay(page, srv.url, { diff, scale: playScale, query: QUERY })
     const times = []
     for (let i = 0; i < 10; i++) {
-      times.push(await page.eval(async d => {
+      times.push(await page.eval(async (d, wide) => {
         const { generatePuzzle } = await import('/puzzikub/src/lib/generator.ts')
         const t = performance.now()
-        generatePuzzle(d, 'search')
+        generatePuzzle(d, 'search', wide)
         return performance.now() - t
-      }, diff))
+      }, diff, device === 'desktop'))
     }
     times.sort((a, b) => a - b)
     ck.ok('generation in the page is under 1 s', times[9] < 1000, `median ${times[5].toFixed(0)} ms, max ${times[9].toFixed(0)} ms of 10`)
