@@ -3,6 +3,7 @@ import {
   buildChain, buildChainVariant, buildComposed, buildComposedVariant, buildCutPoint, buildDecoy, buildDecoyVariant,
   buildRedHerring, buildRedHerringVariant, buildGroupsToRuns, buildRunsToGroups, type ArchetypeType, type ArchetypeResult,
 } from './archetypes'
+import { buildSearch } from './searchGenerator'
 
 const BUILDERS: Record<ArchetypeType, (diff: Difficulty) => ReturnType<typeof buildGroupsToRuns>> = {
   'groups-to-runs': buildGroupsToRuns,
@@ -83,12 +84,15 @@ export type ForceType =
   | 'composed-third'
   | 'chain-classic'
   | 'chain-mirror'
+  // Not a layer at all: the search generator (searchGenerator.ts). Hard and extreme
+  // only, and reachable ONLY through this flag — it has no probability band.
+  | 'search'
 
 /** The accepted values, for validating untrusted input (e.g. a query param). */
 export const FORCE_TYPES: readonly ForceType[] = [
   'pure-groups-to-runs', 'pure-runs-to-groups', 'decoy', 'red-herring', 'composed', 'cut-point', 'chain',
   'decoy-classic', 'decoy-mirror', 'red-herring-classic', 'red-herring-split',
-  'composed-classic', 'composed-mirror', 'composed-third', 'chain-classic', 'chain-mirror',
+  'composed-classic', 'composed-mirror', 'composed-third', 'chain-classic', 'chain-mirror', 'search',
 ]
 
 export function isForceType(v: string | null | undefined): v is ForceType {
@@ -132,6 +136,7 @@ export function generatePuzzle(diff: Difficulty, forceType?: ForceType): Puzzle 
       case 'composed-third': return generateComposed(diff, d => buildComposedVariant(d, v => v.lowOnClean))
       case 'chain-classic': return generateChain(diff, buildChain)
       case 'chain-mirror': return generateChain(diff, d => buildChainVariant(d, v => v.mirror))
+      case 'search': return generateSearch(diff)
     }
   }
 
@@ -275,6 +280,25 @@ function generateRedHerring(diff: Difficulty, build: TrapBuilder = buildRedHerri
     }
   }
   return null
+}
+
+/** Searched puzzles (searchGenerator.ts). No retry loop: the builder already
+ * keeps drawing until it has its candidates, and returns null only for a tier it
+ * does not serve or after its own draw limit. */
+function generateSearch(diff: Difficulty): Puzzle | null {
+  const result = buildSearch(diff)
+  generationStats.attempts++
+  if (!result) { generationStats.rejected++; return null }
+  return {
+    id: `gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: `${diff} puzzle`,
+    diff,
+    grid: result.grid,
+    rack: result.rack,
+    optimalMoves: result.minMoves,
+    generated: true,
+    archetypeId: 'search',
+  }
 }
 
 export function generateArchetype(type: ArchetypeType, diff: Difficulty): Puzzle | null {

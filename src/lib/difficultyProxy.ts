@@ -16,9 +16,9 @@ import { isValidRun, isValidGroup } from './validator'
 
 const COLORS: Tile['c'][] = ['r', 'b', 'a', 'k']
 const NV = 14 // values 1..13, index 0 unused
-type Counts = Int8Array // index = n * 4 + colourIndex
+export type Counts = Int8Array // index = n * 4 + colourIndex
 /** A set as sorted label indices. */
-type LSet = number[]
+export type LSet = number[]
 
 const idxOf = (t: Tile): number => t.n * 4 + COLORS.indexOf(t.c)
 
@@ -43,7 +43,7 @@ function solvable(cnt: Counts): boolean {
 }
 
 /** Every label-distinct valid set containing label `idx`, formable from `cnt`. */
-function setsContaining(cnt: Counts, idx: number): LSet[] {
+export function setsContaining(cnt: Counts, idx: number): LSet[] {
   const out: LSet[] = []
   const n = idx >> 2
   const c = idx & 3
@@ -79,7 +79,7 @@ const apply = (cnt: Counts, s: LSet, d: number): void => { for (const i of s) cn
 const formable = (cnt: Counts, s: LSet): boolean => s.every(i => cnt[i] > 0)
 
 /** A fixed total order on sets (by content), used to count {A,B} once. */
-function setOrder(a: LSet, b: LSet): number {
+export function setOrder(a: LSet, b: LSet): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]
   return a.length - b.length
 }
@@ -418,8 +418,14 @@ export const TRICK_MAX_RUNS = 4
  * Returns true if the recipe solves the bag. A puzzle it solves can be cleared
  * by someone who learned the recipe once. False does NOT mean "hard": it only
  * means this one recipe fails.
+ *
+ * `groupsPerValue` = 1 is the audit's rule. 2 also lets a value holding six to
+ * eight tiles become TWO full groups, which is what someone who knows the recipe
+ * would do when they meet duplicates. No shipped bag has such a value, so both
+ * give the same answer there; of search puzzles that passed the literal rule, 2
+ * solved about one in eight, so searchGenerator.ts gates on 2.
  */
-export function solvedByTrick(bag: Tile[]): boolean {
+export function solvedByTrick(bag: Tile[], groupsPerValue: 1 | 2 = 1): boolean {
   if (bag.length === 0) return false
   // Rule 1. One colour admits no group, so solvable = splits into runs.
   if (COLORS.every(c => {
@@ -431,17 +437,19 @@ export function solvedByTrick(bag: Tile[]): boolean {
   const rec = (runsLeft: number): boolean => {
     // The first value whose remaining tiles are not one full group.
     let v = 1
-    let distinct = 0
     let dup = -1
     for (; v < NV; v++) {
-      distinct = 0
+      let distinct = 0
+      let here = 0
       dup = -1
       for (let k = 0; k < 4; k++) {
         const n = cnt[v * 4 + k]
+        here += n
         if (n > 0) distinct++
         if (n > 1) dup = k
       }
       if (distinct === 0 || (distinct >= 3 && dup < 0)) continue
+      if (groupsPerValue === 2 && here >= 6) continue // two groups; at most two copies of each colour
       break
     }
     if (v === NV) return true // rule 2 finishes every value

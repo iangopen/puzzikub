@@ -14,6 +14,7 @@
  */
 import type { Difficulty, Puzzle, Tile } from '../types'
 import { generatePuzzle, generationStats, FORCE_TYPES, type ForceType } from './generator'
+import { searchStats, resetSearchStats } from './searchGenerator'
 import { validateGrid } from './validator'
 import { solveBagM2 } from './solver'
 import { formsValidSetAlone, existsNoRelocationWin } from './archetypes'
@@ -71,6 +72,7 @@ const tableA: Row[] = []
 const tableB: Row[] = []
 const tableD: Row[] = []
 const mix: string[] = []
+const searchRows: string[] = []
 let invariantFailures = 0
 let oracleDisagreements = 0
 
@@ -78,6 +80,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
   if (FILTER && !FILTER.split(',').some(f => label.includes(f))) return
   generationStats.attempts = 0
   generationStats.rejected = 0
+  resetSearchStats()
   const puzzles: Puzzle[] = []
   const times: number[] = []
   for (let i = 0; i < N; i++) {
@@ -88,6 +91,11 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
     puzzles.push(p)
   }
   if (puzzles.length === 0) return
+  if (force === 'search') {
+    const s = searchStats
+    const of = (n: number, d: number): string => `${n} (${(100 * n / Math.max(1, d)).toFixed(1)}%)`
+    searchRows.push(`| ${label} | ${s.goals} | ${of(s.notUnique, s.goals)} | ${of(s.trick, s.goals)} | ${of(s.noRack, s.goals)} | ${of(s.survivors, s.goals)} | ${s.racks} | ${of(s.rackAlone, s.racks)} | ${of(s.noStart, s.racks)} | ${of(s.tooShared, s.racks)} | ${s.noRelocationWin} | ${s.relocationBudget} | ${s.parReplay} |`)
+  }
 
   if (!force) {
     const kinds = new Map<string, number>()
@@ -97,6 +105,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
 
   const pars = puzzles.map(p => p.optimalMoves ?? -1)
   let trick = 0
+  let trick2 = 0
   let one = 0
   const careful: number[] = []
   const sols: number[] = []
@@ -124,6 +133,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
     sols.push(pc)
     if (pc === 1) one++
     if (solvedByTrick(bag)) trick++
+    if (solvedByTrick(bag, 2)) trick2++
     careful.push(carefulPlayerCost(bag).mean)
     if (THOUGHT_ONLY) continue
     const td = trapDensity(bag)
@@ -164,6 +174,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
     cells: {
       n: String(puzzles.length),
       trick: `${(100 * trick / puzzles.length).toFixed(0)}% (${trick}/${puzzles.length})`,
+      trick2: `${(100 * trick2 / puzzles.length).toFixed(0)}%`,
       unique: `${(100 * one / puzzles.length).toFixed(0)}%`,
       shapes: String(new Set(puzzles.map(p => shapeSig(p.grid, p.rack))).size),
       boards: String(new Set(puzzles.map(p => shapeSig(p.grid, []))).size),
@@ -214,10 +225,16 @@ if (!THOUGHT_ONLY) print('B. Non-par difficulty proxies', [
   ['ladder', 'ladder steps L0 / L1 / L2 / L3'], ['maxLv', 'hardest technique (level:count)'],
 ], tableB)
 print('D. Does it need real thought? (careful player is a proxy, not checked against people)', [
-  ['n', 'n'], ['trick', 'solved by the 3-rule trick'], ['unique', 'one partition'],
+  ['n', 'n'], ['trick', 'solved by the 3-rule trick'], ['trick2', 'same, two groups per value allowed'], ['unique', 'one partition'],
   ['shapes', 'distinct shapes'], ['boards', 'distinct starting boards'],
   ['careful', 'careful player undos p10 / p50 / p90'], ['par', 'par range'], ['ms', 'gen ms p50 / p95'],
 ], tableD)
+if (searchRows.length) {
+  console.log('\n### E. Search generator: candidates refused, by reason\n')
+  console.log('| row | goals drawn | not unique | trick solves it | no rack worked | survived | racks tried | rack is a set alone | rest cannot be laid out | shares too many rows | win without moving a tile | that search ran out | par did not replay |')
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+  for (const r of searchRows) console.log(r)
+}
 if (mix.length) {
   console.log('\n### C. Shipped archetype mix\n\n| tier | archetypes |\n|---|---|')
   for (const m of mix) console.log(m)

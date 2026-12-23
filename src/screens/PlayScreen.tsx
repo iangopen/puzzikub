@@ -194,7 +194,8 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
    *
    * Each variant is tier-restricted, so the forced build only succeeds on a
    * difficulty that variant ships at: decoy/red-herring/composed are
-   * hard/extreme only, and cut-point is MEDIUM only. Since this screen mounts
+   * hard/extreme only, cut-point is MEDIUM only, and search (searchGenerator.ts)
+   * is hard/extreme only. Since this screen mounts
    * on 'easy', reaching a forced variant means clicking its difficulty.
    */
   const forceType = useMemo(() => {
@@ -216,7 +217,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
         return
       }
     }
-    if (forceType) console.log(`[forceArchetype=${forceType}] no puzzle for diff=${d} (trap layers are hard/extreme only)`)
+    if (forceType) console.log(`[forceArchetype=${forceType}] no puzzle for diff=${d} (trap layers and search are hard/extreme only)`)
     setGenFailed(true)
   }, [loadPuzzle, forceType, onSavedPuzzleCleared])
 
