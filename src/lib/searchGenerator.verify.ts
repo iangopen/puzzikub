@@ -23,7 +23,7 @@ import { drawPuzzle, generatePuzzle } from './generator'
 import { mixedLayoutMoves, type Drop } from './mixedGoalPlanner'
 import { buildSearch, buildSearchPuzzle, hardestBoard, maxShared, replay, SEARCH_PARAMS } from './searchGenerator'
 import { planSetGoal } from './setGoalPlanner'
-import { isValidGroup, isValidRun, validateGrid } from './validator'
+import { boardSets, isOrderedRun, isValidGroup, isValidRun, validateGrid } from './validator'
 
 const ARGS = process.argv.slice(2)
 const PER_TIER = Number(ARGS.find(a => /^\d+$/.test(a)) ?? 200)
@@ -333,24 +333,22 @@ console.log('\n=== 3. rack and board search against brute force (5 goal sets, 2 
  * `anyOrder` the tiles of a RUN may also trade places, which is how par used to
  * be beaten ("5 3 4" counted as a finished run).
  */
-function cheaperRoute(b: { grid: Grid; rack: Tile[]; allTiles: Tile[]; goalSets: Tile[][] }, anyOrder: boolean, steps: number): { moves: number; witness: Drop[] } {
+function cheaperRoute(b: { grid: Grid; rack: Tile[]; allTiles: Tile[]; goalSets: Tile[][] }, anyOrder: boolean, steps: number): { moves: number; witness: Drop[]; jumbled: boolean } {
   const cols = b.grid[0].length
   const start = planSetGoal(b.grid, b.rack, b.goalSets)!
   // Read the sets back off the planned layout, left to right.
   const planned: Grid = b.grid.map(r => r.map(() => null))
   for (const t of b.allTiles) { const [r, c] = start.goal.get(t.id)!; planned[r][c] = t }
   interface Spot { row: number; col: number; tiles: Tile[] }
-  let spots: Spot[] = []
-  planned.forEach((r, row) => r.forEach((t, c) => {
-    if (!t) return
-    if (c > 0 && r[c - 1]) spots[spots.length - 1].tiles.push(t)
-    else spots.push({ row, col: c, tiles: [t] })
-  }))
+  let spots: Spot[] = boardSets(planned).map(tiles => {
+    const [row, col] = start.goal.get(tiles[0].id)!
+    return { row, col, tiles }
+  })
   const price = (s: Spot[]): ReturnType<typeof mixedLayoutMoves> =>
     mixedLayoutMoves(b.grid, b.rack, new Map(s.flatMap(x => x.tiles.map((t, i): [string, [number, number]] => [t.id, [x.row, x.col + i]]))))
   const int = (n: number): number => Math.floor(Math.random() * n)
   let now = start.moves
-  let best = { moves: start.moves, witness: start.witness }
+  let best = { moves: start.moves, witness: start.witness, jumbled: false }
   for (let i = 0; i < steps; i++) {
     const next = spots.map(s => ({ ...s, tiles: [...s.tiles] }))
     const s = next[int(next.length)]
@@ -371,20 +369,26 @@ function cheaperRoute(b: { grid: Grid; rack: Tile[]; allTiles: Tile[]; goalSets:
       const [x, y] = [s.tiles.indexOf(t), o.tiles.findIndex(u => name(u) === name(t))]
       ;[s.tiles[x], o.tiles[y]] = [o.tiles[y], s.tiles[x]]
     }
-    if (next.some((p, g) => next.some((q, h) => h > g && p.row === q.row && p.col <= q.col + q.tiles.length && q.col <= p.col + p.tiles.length))) continue
+    if (next.some((p, g) => next.some((q, h) => h > g && p.row === q.row && p.col < q.col + q.tiles.length && q.col < p.col + p.tiles.length))) continue
     const res = price(next)
     if (!res || res.moves > now + (Math.random() < 0.03 ? 1 : 0)) continue
     spots = next
     now = res.moves
-    if (res.moves < best.moves) best = { moves: res.moves, witness: res.witness }
+    if (res.moves < best.moves) best = { moves: res.moves, witness: res.witness, jumbled: spots.some(p => p.tiles[0].n !== p.tiles[1].n && !isOrderedRun(p.tiles)) }
   }
   return best
 }
-/** The finish rule before 2026-11-15: a run's tiles could stand in any order. */
+/** Today's finish rule, except that a run's tiles may stand in any order (as they
+ * could before 2026-11-15). */
 const validInAnyOrder = (grid: Grid): boolean => grid.every(row => {
-  const segs: Tile[][] = [[]]
-  for (const t of row) if (t) segs[segs.length - 1].push(t); else segs.push([])
-  return segs.every(s => s.length === 0 || isValidRun(s) || isValidGroup(s))
+  const ok = [true] // ok[c]: the first c cells can be cut into sets and empty cells
+  for (let c = 0; c < row.length; c++) {
+    ok.push((!row[c] && ok[c]) || [3, 4, 5].some(len => {
+      const set = row.slice(Math.max(0, c + 1 - len), c + 1)
+      return ok[c + 1 - len] && set.every((t): t is Tile => t !== null) && (isValidRun(set) || isValidGroup(set))
+    }))
+  }
+  return ok[row.length]
 })
 
 console.log('\n=== 4. par is an upper bound: how often does a longer search beat it? ===')
@@ -404,7 +408,7 @@ console.log('\n=== 4. par is an upper bound: how often does a longer search beat
     for (let seed = 2; seed <= 6; seed++) best = Math.min(best, planSetGoal(b.grid, b.rack, b.goalSets, 120_000, seed)!.moves)
     if (best < b.minMoves) beaten++
     const loose = cheaperRoute(b, true, 6000)
-    if (loose.moves < b.minMoves) {
+    if (loose.moves < b.minMoves && loose.jumbled) {
       free.shorter++
       free.most = Math.max(free.most, b.minMoves - loose.moves)
       const end = replay(b.grid, b.rack, loose.witness)

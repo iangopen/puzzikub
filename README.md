@@ -17,8 +17,9 @@ with or endorsed by** the makers of Rummikub.
 - A **run** is three or more tiles of one colour with consecutive numbers,
   laid in ascending order from left to right (`4 5 6 7`). A **group** is three or four tiles with the same number and all
   different colours.
-- Sets are read **horizontally**: each unbroken stretch of tiles in a row must
-  be a valid run or group.
+- Sets are read **horizontally**, and sets in the same row **may touch**: an
+  unbroken stretch of tiles counts if it can be cut into valid runs and groups
+  (`3 4 5` in red right beside three 7s).
 - Drag rack tiles onto the board. You may also move any board tile; dropping it
   on another tile swaps the two. Each drop counts as one move.
 - You win when the rack is empty and every set on the board is valid. The

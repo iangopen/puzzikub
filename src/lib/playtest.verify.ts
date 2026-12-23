@@ -11,7 +11,7 @@ import {
   ActiveClock, addTime, clearSession, currentEntry, exportResults, face, finish, isNewMove, loadSession, makeEntry, measure, newSession, next,
   playtestRound, rate, recordPlay, recordReset, reveal, ROUNDS, roundOf, saveSession, shuffledSlots, solutionOf, TICK_MS, type Entry, type Session,
 } from './playtest'
-import { GROUPS, inOrder, problems, round2Entries, STORED, toEntry, type Stored } from './playtestRound2'
+import { GROUPS, inOrder, problems, round2Entries, SHORTER, STORED, toEntry, type Stored } from './playtestRound2'
 import { buildSearchPuzzle } from './searchGenerator'
 import { shortestRoute } from './generator'
 import { INITIAL_PLAY_STATE, playReducer } from './playReducer'
@@ -152,7 +152,12 @@ console.log('\n=== 6. round 2: the stored puzzles ===')
 {
   check('ten puzzles, 3 baseline / 3 big / 2 top score / 2 big rack', tally(STORED.map(p => p.group)) === tally(Object.entries(GROUPS).flatMap(([g, { count }]) => new Array<string>(count).fill(g))) && [3, 3, 2, 2].join() === Object.values(GROUPS).map(g => g.count).join(), tally(STORED.map(p => p.group)))
   // One solution, the trick fails, no free rack tile, enough split rows, par by replay, right size.
-  const bad = STORED.flatMap((p, i) => problems(p).map(why => `${i + 1} (${p.group}): ${why}`))
+  const found = STORED.map(problems)
+  const bad = found.flatMap((ws, i) => ws.filter(w => w !== SHORTER).map(why => `${i + 1} (${STORED[i].group}): ${why}`))
+  // Their par is from before sets could touch; see SHORTER.
+  const shorter = STORED.filter((_, i) => found[i].includes(SHORTER))
+  const offBy = shorter.map(p => p.par - shortestRoute(toEntry(p, 0).puzzle)!.length)
+  check('touching sets shorten at most three of the stored puzzles, by one move', shorter.length <= 3 && offBy.every(d => d === 1), `${shorter.length}: ${offBy.join(' ')}`)
   check('every stored puzzle passes every generation check', STORED.length === 10 && bad.length === 0, bad.join('; ') || '10 of 10')
   check('no puzzle is stored twice', new Set(STORED.map(p => p.board.join())).size === 10)
 
@@ -163,11 +168,12 @@ console.log('\n=== 6. round 2: the stored puzzles ===')
   check(`a fresh test puzzle passes (${count} like it are stored)`, problems(good).length === 0, problems(good).join('; '))
   const refused = (what: string, p: Stored, why: string): void => check(`refused: ${what}`, problems(p).some(x => x.includes(why)), problems(p).join('; '))
   refused('par one too low', { ...good, par: good.par - 1 }, 'par is not reached')
-  refused('par one too high', { ...good, par: good.par + 1 }, 'par is not reached')
+  refused('par one too high', { ...good, par: good.par + 1 }, SHORTER)
   const first = good.board[0].split(' ')
   refused('two tiles of a row pulled apart', { ...good, board: [[...first.slice(1, 2), '.', ...first.slice(2)].join(' '), ...good.board.slice(1)] }, 'starting board is not valid')
   refused('a baseline puzzle filed as big', { ...good, group: 'big' }, 'not the size')
-  refused('a rack tile missing', { ...good, rack: good.rack.split(' ').slice(1).join(' ') }, 'not the size')
+  // Most often what is left has no solution; if it has one, the size is wrong.
+  refused('a rack tile missing', { ...good, rack: good.rack.split(' ').slice(1).join(' ') }, '')
   refused('rows that can stay, and a free rack tile', {
     ...good, board: ['. 1r 2r 3r . . .', '. 5b 6b 7b . . .', '. 9a 10a 11a . . .', '. . . . . . .'], rack: '4r 8b 12a 13a',
   }, 'a rack tile finishes a standing row')

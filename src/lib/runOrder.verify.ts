@@ -39,7 +39,9 @@ const cases: [string, string, boolean][] = [
   ['out of order 5 3 4', '5r 3r 4r', false],
   ['out of order 3 5 4', '3r 5r 4r', false],
   ['descending 5 4 3', '5r 4r 3r', false],
-  ['halves touching in the wrong order 6 7 8 3 4 5', '6r 7r 8r 3r 4r 5r', false],
+  // Invalid until 2026-12-23, when sets were allowed to touch: these are two runs.
+  ['two runs touching, the higher one first 6 7 8 3 4 5', '6r 7r 8r 3r 4r 5r', true],
+  ['a run touching a piece out of order 6 7 8 5 3 4', '6r 7r 8r 5r 3r 4r', false],
   ['halves touching in the right order 3 4 5 6 7 8 (= whole run)', '3r 4r 5r 6r 7r 8r', true],
   ['long run cut into valid shorter runs 3 4 5 _ 6 7 8', '3r 4r 5r _ 6r 7r 8r', true],
   ['cut pieces in any order along the row 6 7 8 _ 3 4 5', '6r 7r 8r _ 3r 4r 5r', true],

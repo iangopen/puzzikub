@@ -7,7 +7,7 @@ import { type Tile, type Grid, type Difficulty, makeTile } from '../types'
 // handles, so the two must agree on every puzzle this file emits, and the
 // harnesses would catch it if they ever didn't.
 import { solveBagM2 } from './solver'
-import { isValidRun, isValidGroup, validateGrid } from './validator'
+import { isValidRun, isValidGroup, splitStrip, validateGrid } from './validator'
 import { type WindowSpec, type Drop, bindMinCostGoal } from './mixedGoalPlanner'
 import { partitionCount } from './difficultyProxy'
 
@@ -67,20 +67,20 @@ export function formsValidSetAlone(tiles: Tile[]): boolean {
 // board tile. This is the gate that decides whether a puzzle is fill-in-the-
 // blank, so it is searched exhaustively rather than guessed at.
 //
-// Coverage is HORIZONTAL-ONLY (see validator.ts): a tile is valid iff its
-// maximal contiguous run of occupied cells *within its own row* is a valid run
-// or group. Two consequences drive everything below:
+// Coverage is HORIZONTAL-ONLY (see validator.ts): a tile is valid iff it is in one
+// of the valid sets its strip (the unbroken stretch of tiles in its row) is cut into.
+// Sets may touch. Two consequences drive everything below:
 //
 //   - Rows are independent. Placing a tile at (r,c) can only change the
 //     coverage of tiles in row r. Nothing above or below is affected.
 //   - A tile's only hope of being covered is its own row, so a row that cannot
 //     ever cover it — even given every unplaced tile — is a dead end.
 //
-// Completeness of the frontier-restricted search: given (c), a rack tile's
-// covering segment in a winning grid can never be all-rack (that segment would
-// be a valid run/group made of rack tiles alone). So every placed rack tile
-// shares a row-segment with a board tile. Ordering the placements by horizontal
-// distance from the nearest board tile in that segment always yields an order in
+// Completeness of the frontier-restricted search: given (c), the set a rack tile
+// ends up in can never be all-rack (it would be a valid run/group made of rack
+// tiles alone). So every placed rack tile shares a set with a board tile. Ordering
+// the placements by horizontal
+// distance from the nearest board tile in that set always yields an order in
 // which each tile lands adjacent to an already-occupied cell. The frontier below
 // is the orthogonal neighbourhood, a superset of that horizontal one, so nothing
 // is missed.
@@ -93,48 +93,37 @@ type Line = (Tile | null)[]
 function row(grid: Grid, r: number): Line { return grid[r] }
 
 /**
- * Could the tile at `idx` ever sit in a valid segment along this row, given we
- * may still place any of `remaining` into the row's empty cells?
+ * Could the tile at `idx` ever be part of a valid set in this row, given we may
+ * still place any of `remaining` into the row's empty cells?
  *
- * A final segment is a window [lo..hi] whose every empty cell gets filled and
- * whose two outside neighbours stay empty (or are walls). Over-approximates —
- * it lets the same spare tile serve several windows — which only ever makes the
- * prune weaker, never wrong.
+ * The set is a window around `idx` whose empty cells get filled. Whatever stands
+ * right beside the window does not matter, because sets may touch. Over-approximates:
+ * the same spare may serve several tiles' windows, which only makes the prune weaker,
+ * never wrong.
  */
 function lineCanCover(line: Line, idx: number, remaining: Tile[]): boolean {
-  const n = line.length
-  const spare = remaining.length
+  const { n, c } = line[idx]!
+  // A run reads ascending, so every cell around idx can hold exactly one tile.
+  const holds = (i: number): boolean => {
+    if (i < 0 || i >= line.length) return false
+    const v = n + i - idx
+    const t = line[i]
+    return t ? t.n === v && t.c === c : remaining.some(x => x.n === v && x.c === c)
+  }
+  let lo = idx
+  let hi = idx
+  while (hi - lo < 2 && holds(lo - 1)) lo--
+  while (hi - lo < 2 && holds(hi + 1)) hi++
+  if (hi - lo === 2) return true
 
-  for (let lo = idx; lo >= 0; lo--) {
-    if (lo > 0 && line[lo - 1] !== null) continue // window would swallow that tile
-    for (let hi = idx; hi < n; hi++) {
-      if (hi < n - 1 && line[hi + 1] !== null) continue
-      const len = hi - lo + 1
-      if (len < 3 || len > 13) continue
-
-      const fixed: Tile[] = []
-      let holes = 0
-      for (let i = lo; i <= hi; i++) {
-        const t = line[i]
-        if (t) fixed.push(t)
-        else holes++
-      }
-      if (holes > spare) continue
-      if (holes === 0) {
-        if (isValidRun(fixed) || isValidGroup(fixed)) return true
-        continue
-      }
-      // A run is one colour and a group one number, so only matching spares can
-      // fill the holes. Same verdict as trying every combination, far fewer tried.
-      const { n: num, c: color } = fixed[0]
-      if (fixed.every(t => t.c === color)) {
-        for (const fill of combinations(remaining.filter(t => t.c === color), holes))
-          if (isValidRun([...fixed, ...fill])) return true
-      }
-      if (fixed.every(t => t.n === num)) {
-        for (const fill of combinations(remaining.filter(t => t.n === num), holes))
-          if (isValidGroup([...fixed, ...fill])) return true
-      }
+  for (const len of [3, 4]) {
+    for (let from = Math.max(0, idx - len + 1); from <= idx && from + len <= line.length; from++) {
+      const cells = line.slice(from, from + len)
+      const fixed = cells.filter((t): t is Tile => t !== null)
+      const colours = new Set(fixed.map(t => t.c))
+      if (colours.size < fixed.length || fixed.some(t => t.n !== n)) continue
+      for (const t of remaining) if (t.n === n) colours.add(t.c)
+      if (colours.size >= len) return true
     }
   }
   return false
@@ -145,7 +134,7 @@ function canEverBeCovered(grid: Grid, r: number, c: number, remaining: Tile[]): 
   return lineCanCover(row(grid, r), c, remaining)
 }
 
-/** The maximal contiguous occupied cells through (r,c) in its row. */
+/** The strip through (r,c): a tile placed there can only change how these are covered. */
 function segmentCells(grid: Grid, r: number, c: number): [number, number][] {
   const cols = grid[0].length
   const out: [number, number][] = []
@@ -208,8 +197,8 @@ export function existsNoRelocationWin(board: Grid, rack: Tile[]): RelocationSear
         const key = [...placed.map(([pr, pc]) => `${pr},${pc},${grid[pr][pc]!.n}${grid[pr][pc]!.c}`), `${r},${c},${tile.n}${tile.c}`].sort().join(';')
         if (!seen.has(key)) {
           seen.add(key)
-          // The placed tile, and every tile whose row-segment it just joined,
-          // must still have some route to being covered.
+          // The placed tile, and every tile of the strip it just joined, must
+          // still have some route to being covered.
           let alive = canEverBeCovered(grid, r, c, rest)
           if (alive) {
             for (const [tr, tc] of segmentCells(grid, r, c)) {
@@ -236,35 +225,24 @@ export function existsNoRelocationWin(board: Grid, rack: Tile[]): RelocationSear
 }
 
 /**
- * Invariant (d), stated literally: send every rack tile to an "obvious" home —
- * an open run endpoint of matching colour and adjacent value, or a group of 3
- * missing exactly this tile — and see whether that wins. Horizontal only, since
- * a vertical arrangement is no longer a set. Strictly weaker than
- * existsNoRelocationWin; kept because it is the property the spec names, and it
- * names the failure when one occurs.
+ * Invariant (d), stated literally: send every rack tile to an "obvious" home, i.e. a
+ * free cell beside a finished set that takes it (the end of a run, the fourth colour
+ * of a group), and see whether that wins. The cell may lie between two sets, since
+ * sets may touch. Horizontal only, since a vertical arrangement is not a set. Strictly
+ * weaker than existsNoRelocationWin; kept because it is the property the spec names,
+ * and it names the failure when one occurs.
  */
 export function obviousSpots(grid: Grid, tile: Tile): [number, number][] {
-  const rows = grid.length
-  const cols = grid[0].length
   const spots: [number, number][] = []
-
-  const consider = (r: number, c: number) => {
-    if (r < 0 || r >= rows || c < 0 || c >= cols || grid[r][c]) return
-    const line = row(grid, r)
-    let lo = c - 1
-    while (lo >= 0 && line[lo]) lo--
-    let hi = c + 1
-    while (hi < line.length && line[hi]) hi++
-    const seg = line.slice(lo + 1, hi).filter((t): t is Tile => t !== null)
-    if (seg.length < 2) return
-    if (isValidRun(seg) && isValidRun([...seg, tile])) { spots.push([r, c]); return }
-    if (seg.length === 3 && isValidGroup(seg) && isValidGroup([...seg, tile])) { spots.push([r, c]); return }
-  }
-
-  for (let r = 0; r < rows; r++)
-    for (let c = 0; c < cols; c++)
-      if (grid[r][c]) { consider(r, c - 1); consider(r, c + 1) }
-
+  const valid = (strip: Tile[]): boolean => splitStrip(strip).loose.length === 0
+  grid.forEach((line, r) => line.forEach((t, c) => {
+    if (t || (!line[c - 1] && !line[c + 1])) return
+    const left: Tile[] = []
+    const right: Tile[] = []
+    for (let i = c - 1, x = line[i]; x; x = line[--i]) left.unshift(x)
+    for (let i = c + 1, x = line[i]; x; x = line[++i]) right.push(x)
+    if (valid(left) && valid(right) && valid([...left, tile, ...right])) spots.push([r, c])
+  }))
   return spots
 }
 
@@ -307,21 +285,18 @@ export function isTrivial(board: Grid, rack: Tile[]): boolean {
 // argument, which reasoned about vertical column adjacency and does not survive
 // the transpose. Two structural facts do all the work now:
 //
-//   1. ONE MAXIMAL SEGMENT PER ROW. Each board row holds exactly one contiguous
-//      strip and nothing else, so there is no interior gap between two board
-//      tiles in a row. The old failure — a rack tile bridging two flanking board
-//      tiles into a run — cannot even be expressed here. (Rows are separated
-//      vertically only for looks; vertical adjacency has no meaning any more.)
+//   1. ONE SET PER ROW on the builder's board, so no rack tile can bridge two
+//      board tiles. (Rows are separated vertically only for looks; vertical
+//      adjacency has no meaning any more.)
 //
-//   2. EVERY STRIP IS A *FULL* FOUR-COLOUR GROUP. isValidGroup caps at 4, so the
-//      strip cannot grow into a bigger group; and it holds four distinct colours,
-//      so it can never be part of a run. Appending ANY tile to either end of any
-//      board row therefore makes that row's segment invalid — whatever the tile
-//      is. This is stronger than the old guarantee, which depended on the rack's
-//      values; this one holds for every conceivable rack.
+//   2. EVERY ROW IS A *FULL* FOUR-COLOUR GROUP. Sets may touch, so a tile laid
+//      against a row does not spoil it; but a set that joins it to the row needs
+//      the row's end tile. As a group that takes more tiles of the same value,
+//      and the rack has none of the block's values. As a run it takes two more
+//      tiles of the end tile's colour, and the rack has at most one per colour.
 //
-// So the only segment a rack tile can be covered by is one built entirely out of
-// rack tiles — and invariant (c) forbids exactly that. Hence (d) follows from
+// So the only set a rack tile can be covered by is one built entirely out of
+// rack tiles, and invariant (c) forbids exactly that. Hence (d) follows from
 // (c) on these boards. That implication is asserted, not assumed: the builder
 // still runs the full exhaustive existsNoRelocationWin gate below, and
 // verifyEngine.ts cross-checks the gate against a planted win and an unpruned
@@ -838,18 +813,18 @@ export function buildGroupsToRuns(diff: Difficulty): ArchetypeResult | null {
 //
 // WHY THE RACK IS HOMELESS — the mirror of the group-board argument:
 //
-//   1. ONE MAXIMAL SEGMENT PER ROW. Each board row is one gapless run and
-//      nothing else, so no rack tile can bridge two flanking board tiles.
+//   1. ONE SET PER ROW on the builder's board, so no rack tile can bridge two
+//      board tiles.
 //
-//   2. EVERY STRIP IS A RUN IN A COLOUR THE RACK DOES NOT HAVE. Append a rack
-//      tile to either end of any board row and that row's segment holds two
-//      colours — so it is not a run — while its values stay distinct — so it is
-//      not a group. Whatever the tile is, the row breaks. Note this is why the
-//      rack's colour must be off-board: a rack tile at s-1 or s+L in a board
-//      colour would simply extend that run, which is failure mode 1 exactly.
+//   2. EVERY ROW IS A RUN IN A COLOUR THE RACK DOES NOT HAVE. A set joining a rack
+//      tile to a row needs the row's end tile. It is not a run (two colours), and
+//      as a group it needs two more colours of that value, while the rack is one
+//      colour. Note this is why the rack's colour must be off-board: a rack tile at
+//      s-1 or s+L in a board colour would simply extend that run, which is failure
+//      mode 1 exactly.
 //
-// So a rack tile can only be covered by an all-rack segment. The rack is one
-// colour, so such a segment is never a group, and it is a run only if it holds
+// So a rack tile can only be covered by an all-rack set. The rack is one
+// colour, so such a set is never a group, and it is a run only if it holds
 // 3 consecutive values — which the value picker below refuses to produce. Hence
 // (d) follows from (c) here too, and as before the implication is asserted, not
 // assumed: the exhaustive existsNoRelocationWin gate still runs on every board.
@@ -2115,7 +2090,8 @@ function countRunPartitions(values: number[], cap = 2): number {
  * pieces can both stay — the cheapest layout is a maximum-weight independent
  * set on a path, weights = piece lengths. Solved exactly by DP, so par is
  * deterministic. Non-adjacent kept pieces are always separated by >=1 empty
- * column (cuts are >=2 apart), so each stays its own valid row segment.
+ * column (cuts are >=2 apart). This is the builder's layout only: the displayed par comes
+ * from planSetGoal, which may also let pieces touch.
  */
 function maxWeightKeep(lens: number[]): number[] {
   const n = lens.length

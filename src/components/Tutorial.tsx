@@ -10,6 +10,7 @@ const RULES = [
   'You have extra tiles in your rack that must all be placed.',
   'A valid run is 3+ tiles of the same color in consecutive order.',
   'A valid group is 3–4 tiles of the same number in different colors.',
+  'Sets in the same row may touch: no gap is needed between them.',
 ]
 
 function TilePreview({ n, c }: { n: number; c: Tile['c'] }) {

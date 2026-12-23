@@ -12,7 +12,7 @@
  */
 import { type Tile, type Grid, makeTile } from '../types'
 import { solveBagM2 } from './solver'
-import { isValidRun, isValidGroup } from './validator'
+import { boardSets, isValidRun, isValidGroup } from './validator'
 
 const COLORS: Tile['c'][] = ['r', 'b', 'a', 'k']
 const NV = 14 // values 1..13, index 0 unused
@@ -254,9 +254,9 @@ export function guessworkCost(bag: Tile[], trials = 20, nodeCap = 20_000): { mea
 }
 
 export interface BoardTraps {
-  /** Maximal horizontal segments on the starting board (each is a valid set). */
+  /** Sets on the starting board. */
   rows: number
-  /** Segments that survive intact in NO solution: the player must break them. */
+  /** Sets that survive intact in NO solution: the player must break them. */
   rowsMustBreak: number
   /** Rack tiles that visibly extend a board set (run end, or 4th colour of a group). */
   tempting: number
@@ -269,14 +269,7 @@ export interface BoardTraps {
  * looking rows, and rack tiles that fit on the end of one.
  */
 export function boardTraps(grid: Grid, rack: Tile[]): BoardTraps {
-  const segs: Tile[][] = []
-  for (const row of grid) {
-    let cur: Tile[] = []
-    for (const t of [...row, null]) {
-      if (t) cur.push(t)
-      else { if (cur.length) segs.push(cur); cur = [] }
-    }
-  }
+  const segs = boardSets(grid)
   const bag = [...segs.flat(), ...rack]
   const deadWithout = (set: Tile[]): boolean => {
     const ids = new Set(set.map(t => t.id))
@@ -584,17 +577,9 @@ export function onePartition(bag: Tile[]): LSet[] | null {
   return rec(4) ? cur : null
 }
 
-/** The standing rows of a board as label sets (one per horizontal segment). */
+/** The sets standing on a board as label sets. */
 export function rowSets(grid: Grid): LSet[] {
-  const out: LSet[] = []
-  for (const row of grid) {
-    let cur: LSet = []
-    for (const t of [...row, null]) {
-      if (t) cur.push(idxOf(t))
-      else { if (cur.length) out.push(cur.sort((a, b) => a - b)); cur = [] }
-    }
-  }
-  return out
+  return boardSets(grid).map(s => s.map(idxOf).sort((a, b) => a - b))
 }
 
 export interface BoardWork {
@@ -683,14 +668,7 @@ for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c
  * to a player who has solved either. `rack` empty = the shape of the board alone.
  */
 export function shapeSig(grid: Grid, rack: Tile[]): string {
-  const segs: Tile[][] = []
-  for (const row of grid) {
-    let cur: Tile[] = []
-    for (const t of [...row, null]) {
-      if (t) cur.push(t)
-      else { if (cur.length) segs.push(cur); cur = [] }
-    }
-  }
+  const segs = boardSets(grid)
   let best = ''
   for (const mirror of MIRRORS) {
     const val = (t: Tile): number => (mirror ? 14 - t.n : t.n)

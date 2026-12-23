@@ -12,15 +12,15 @@
  *  1. FIXED is maximised exactly. A cell is fixed when the goal puts the label
  *     there that already sits there, whichever copy it is, so duplicates do not
  *     matter. Rows are independent, so a DP over rows x subsets of goal sets
- *     finds the best placement (one set per row, or two with a gap).
+ *     finds the best placement of one or two sets per row, which may touch. (Step 2
+ *     may put three in a row; this step does not look at that.)
  *  2. CYCLES are improved by a seeded annealing search over placements, group
  *     colour orders and copy pairings. The best layout seen is kept, so it can
  *     only improve on step 1.
  *
- * One run of 120,000 steps (about 35 ms) is enough for search puzzles. Some template
- * boards are harder: a run finds the best known route of a medium runs-to-groups
- * puzzle about 3 times in 4 and of an extreme red herring about every other time, so
- * generator.ts runs several seeds.
+ * How often one run of 60,000 steps finds the best known route depends on the puzzle:
+ * about 19 times in 20 for search puzzles, every other time for an extreme decoy, 1 in 7
+ * for a hard groups-to-runs. So generator.ts runs several seeds.
  *
  * Step 2 is a heuristic, so the result is an UPPER BOUND on the cheapest win.
  * Callers must replay `witness` through the real reducer (searchGenerator does).
@@ -125,7 +125,7 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
         if (h === g) continue
         let pair: Option | null = null
         for (let c = 0; c < fx[g].length; c++)
-          for (let d = c + sets[g].length + 1; d < fx[h].length; d++)
+          for (let d = c + sets[g].length; d < fx[h].length; d++)
             if (!pair || fx[g][c] + fx[h][d] > pair.fixed)
               pair = { mask: (1 << g) | (1 << h), fixed: fx[g][c] + fx[h][d], spots: [{ g, col: c }, { g: h, col: d }] }
         if (pair) options.push(pair)
@@ -206,11 +206,54 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
 
   const rand = prng(seed)
   const int = (n: number): number => Math.floor(rand() * n)
-  const clear = (g: number): boolean => {
-    const a = spots[g]
-    return spots.every((b, h) => h === g || b.row !== a.row ||
-      a.col + a.order.length < b.col || b.col + b.order.length < a.col)
+  const inRow = new Int8Array(S)
+  const known = new Map<number, Spot>()
+  /** Set g at (row, col) in its best colour order there, which never changes. */
+  const spotAt = (g: number, row: number, col: number): Spot => {
+    const key = (row * cols + col) * S + g
+    let sp = known.get(key)
+    if (!sp) known.set(key, sp = { row, col, order: orderAt(g, row, col) })
+    return sp
   }
+  /**
+   * Put set g at (row, col) and push the sets in its way along the row, no further than
+   * needed; touching is fine. False if they do not all fit. Sets may touch, so the best
+   * layouts often have full rows, and those cannot be rearranged without pushing.
+   */
+  const place = (g: number, row: number, col: number): boolean => {
+    const len = sets[g].length
+    const middle = 2 * col + len
+    // The other sets of the row, left to right; the first `left` of them stay left of g.
+    let n = 0
+    let left = 0
+    let used = len
+    for (let h = 0; h < S; h++) {
+      if (h === g || spots[h].row !== row) continue
+      used += sets[h].length
+      let i = n++
+      while (i > 0 && spots[inRow[i - 1]].col > spots[h].col) { inRow[i] = inRow[i - 1]; i-- }
+      inRow[i] = h
+      if (2 * spots[h].col + sets[h].length <= middle) left++
+    }
+    if (used > cols) return false
+    for (let i = left - 1, edge = col; i >= 0; i--) {
+      const h = inRow[i]
+      edge = Math.min(spots[h].col, edge - sets[h].length)
+      if (edge < 0) return false
+      if (edge !== spots[h].col) spots[h] = spotAt(h, row, edge)
+    }
+    for (let i = left, edge = col + len; i < n; i++) {
+      const h = inRow[i]
+      const c = Math.max(spots[h].col, edge)
+      edge = c + sets[h].length
+      if (edge > cols) return false
+      if (c !== spots[h].col) spots[h] = spotAt(h, row, c)
+    }
+    spots[g] = spotAt(g, row, col)
+    return true
+  }
+  const old: Spot[] = [...spots]
+  const undo = (): void => { for (let i = 0; i < S; i++) spots[i] = old[i] }
   const pairs = [...need].filter(([, n]) => n === 2).map(([l]) => l)
   let value = saved()
   let score = value + overlap() // what the annealing climbs; `top` keeps the real value
@@ -228,6 +271,7 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
     const heat = 0.3 * (1 - phase) + 0.02
     const g = int(S)
     const h = int(S)
+    for (let k = 0; k < S; k++) old[k] = spots[k]
     const oldG = spots[g]
     const oldH = spots[h]
     let flipped = -1
@@ -242,16 +286,11 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
       spots[g] = { ...oldG, order }
     } else if (kind === 1 || kind === 2) { // one set moves: anywhere, or along its row
       const row = kind === 1 ? int(rows) : oldG.row
-      const col = int(cols - oldG.order.length + 1)
-      spots[g] = { row, col, order: orderAt(g, row, col) }
-      if (!clear(g)) { spots[g] = oldG; continue }
+      if (!place(g, row, int(cols - oldG.order.length + 1))) { undo(); continue }
     } else if (kind === 3) { // two sets trade rows
       if (g === h) continue
-      const cg = int(cols - oldG.order.length + 1)
-      const ch = int(cols - oldH.order.length + 1)
-      spots[g] = { row: oldH.row, col: cg, order: orderAt(g, oldH.row, cg) }
-      spots[h] = { row: oldG.row, col: ch, order: orderAt(h, oldG.row, ch) }
-      if (!clear(g) || !clear(h)) { spots[g] = oldG; spots[h] = oldH; continue }
+      spots[h] = { ...oldH, row: -1 } // off the board, so that it is not pushed
+      if (!place(g, oldH.row, int(cols - oldG.order.length + 1)) || !place(h, oldG.row, int(cols - oldH.order.length + 1))) { undo(); continue }
     } else { // the two copies of a tile trade goal cells
       flipped = pairs[int(pairs.length)]
       flip[flipped] ^= 1
@@ -263,8 +302,7 @@ export function planSetGoal(grid: Grid, rack: Tile[], goalSets: Tile[][], steps 
       if (value > top.value) top = { value, spots: [...spots], flip: flip.slice() }
       continue
     }
-    spots[g] = oldG
-    spots[h] = oldH
+    undo()
     if (flipped >= 0) flip[flipped] ^= 1
   }
   restore()

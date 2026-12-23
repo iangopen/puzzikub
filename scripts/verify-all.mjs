@@ -3,7 +3,7 @@
  * Runs the build, every engine harness, and the browser rigs, in sequence,
  * printing each step's pass/fail line and a summary. Exit 1 if anything fails.
  *
- *   npm run verify        build + lint + 15 harnesses + verify:mobile + verify:library + verify-par
+ *   npm run verify        build + lint + 16 harnesses + verify:mobile + verify:library + verify-par
  *   npm run verify:full   the same plus valueGroupPlanner (~6 min)
  *
  * TWO TRAPS this runner exists to get right (both measured the first time):
@@ -62,8 +62,8 @@ const bg = BACKGROUND.map(h => run(h, `npx tsx src/lib/${h}`))
 for (const h of SEQUENTIAL) report(await run(h, `npx tsx src/lib/${h}`))
 for (const r of await Promise.all(PARALLEL.map(h => run(h, `npx tsx src/lib/${h}`)))) report(r)
 for (const r of await Promise.all(bg)) report(r)
-// Uses most of the cores itself (child processes), so it runs alone.
-report(await run('par.verify.ts', 'npx tsx src/lib/par.verify.ts'))
+// These use most of the cores themselves (child processes), so they run one at a time.
+for (const h of ['touchingSets.verify.ts', 'par.verify.ts']) report(await run(h, `npx tsx src/lib/${h}`))
 report(await run('verify:mobile', 'npm run verify:mobile'))
 report(await run('verify:library', 'npm run verify:library'))
 report(await run('verify-par', 'node scripts/verify-par.mjs'))

@@ -44,6 +44,11 @@ export function toEntry(s: Stored, i: number): Entry {
   return { source: 'search', tier: 'extreme', group: s.group, puzzle, measures: s.measures, result: null, rating: NO_RATING_2 }
 }
 
+/** Three of the stored ten have this, by one move: their par is from before sets were
+ * allowed to touch, which opened a shorter route. The numbers stay as they are, so that
+ * every round 2 result is measured against the same par. */
+export const SHORTER = 'a shorter route than par exists'
+
 /** Everything wrong with a stored puzzle; empty = it may be served. Slow (a second). */
 export function problems(s: Stored): string[] {
   const { puzzle: { grid, rack } } = toEntry(s, 0)
@@ -62,7 +67,8 @@ export function problems(s: Stored): string[] {
     [work.free === 0, 'a rack tile finishes a standing row'],
     [work.split >= minSplit, `fewer than ${minSplit} rows to split`],
     [!still.win && !still.exhausted, 'can be won without moving a board tile'],
-    [!!end?.won && end.moves === s.par, 'par is not reached by replay'],
+    [!!end?.won && end.moves <= s.par, 'par is not reached by replay'],
+    [!end || end.moves >= s.par, SHORTER],
     [goal.length === N && rack.length === K && grid.length <= MAX_ROWS, 'not the size its group asks for'],
     [work.split === s.measures.splitRows && work.rows === s.measures.startingRows && s.measures.solutions === 1, 'its stored measures belong to another board'],
   ]
