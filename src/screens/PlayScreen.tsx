@@ -1,13 +1,17 @@
 import { useEffect, useState, useCallback, useMemo, useRef, useContext } from 'react'
 import { usePlayState } from '../hooks/usePlayState'
 import { useDrag } from '../hooks/useDrag'
+import { usePlaytest } from '../hooks/usePlaytest'
 import { generatePuzzle, isForceType } from '../lib/generator'
+import { isPlaytestUrl } from '../lib/playtest'
 import { getNewlyValidCells } from '../lib/validator'
 import { playPlace, playLockIn, playError, playWinFanfare } from '../lib/audio'
 import { Board } from '../components/Board'
 import { Rack } from '../components/Rack'
 import { DragPreview } from '../components/DragPreview'
 import { NavBar } from '../components/NavBar'
+import { HoverBtn } from '../components/HoverBtn'
+import { ConfirmBtn, PlaytestPanel } from '../components/PlaytestPanel'
 import type { Screen, Difficulty, Grid, Puzzle, Tile, DragSrc } from '../types'
 import type { DropTarget } from '../hooks/usePlayState'
 import { TileStyleContext } from '../lib/themes'
@@ -92,7 +96,8 @@ interface Props {
 }
 
 export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, onShowTutorial, boardScale = 1, savedPuzzle, onSavedPuzzleCleared }: Props) {
-  const { grid, rack, moves, undos, won, invalidCells, drop, undo, reset, loadPuzzle } = usePlayState()
+  const play = usePlayState()
+  const { grid, rack, moves, undos, won, invalidCells, drop, undo, reset, loadPuzzle } = play
   const { drag, startDrag, startDragTouch, updatePos, endDrag } = useDrag()
   const tileStyle = useContext(TileStyleContext)
 
@@ -116,6 +121,15 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
     const raw = new URLSearchParams(window.location.search).get('forceArchetype')
     return isForceType(raw) ? raw : undefined
   }, [])
+
+  /**
+   * DEV-ONLY: ?playtest=1 serves a fixed set of 12 puzzles and records what
+   * happened (lib/playtest.ts). Read once on mount like the flag above, linked
+   * from nowhere, and it wins over ?forceArchetype. A Library puzzle opens as usual.
+   */
+  const [playtestOn] = useState(() => typeof window !== 'undefined' && !savedPuzzle && isPlaytestUrl(window.location.search))
+  const playtest = usePlaytest(playtestOn, play)
+  const frozen = playtest.on && !playtest.playing
 
   const startTier: Difficulty = forceType === 'search' ? 'hard' : 'easy'
   const [diff, setDiff] = useState<Difficulty>(savedPuzzle?.diff ?? startTier)
@@ -181,17 +195,17 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
   /** Mouse drag start, gated by the compatibility-event guard. */
   const handleTileMouseDown = useCallback((e: React.MouseEvent, tile: Tile, src: DragSrc) => {
-    if (Date.now() - touchEndedAtRef.current < TOUCH_MOUSE_SUPPRESS_MS) return
+    if (frozen || Date.now() - touchEndedAtRef.current < TOUCH_MOUSE_SUPPRESS_MS) return
     startDrag(e, tile, src)
-  }, [startDrag])
+  }, [startDrag, frozen])
 
   const handleTileTouchStart = useCallback((e: React.TouchEvent, tile: Tile, src: DragSrc) => {
     // A drag is already in flight (another finger). Ignore the newcomer rather
     // than hijacking the gesture — the original touchId keeps driving.
-    if (drag) return
+    if (drag || frozen) return
     setHover(null)
     startDragTouch(e, tile, src)
-  }, [drag, setHover, startDragTouch])
+  }, [drag, frozen, setHover, startDragTouch])
 
   // Confetti scatter is a PURE function of confettiId (seeded PRNG), so render
   // stays idempotent while each win still gets a fresh pattern.
@@ -224,6 +238,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
   }, [loadPuzzle, forceType, onSavedPuzzleCleared])
 
   useEffect(() => {
+    if (playtest.on) return // usePlaytest loads its own puzzles
     // Mount-only initialisation: load the Library's puzzle or generate one. Both
     // paths set state, which is the point; moving this out of an effect would
     // change when generation runs (and the generate() path is shared with New).
@@ -367,8 +382,10 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
       <div style={{ maxWidth: 720, margin: '0 auto', padding: '0 20px' }}>
 
+        {playtest.on && <PlaytestPanel pt={playtest} />}
+
         {/* Difficulty pills */}
-        <div style={{ display: 'flex', gap: 8, margin: '16px 0' }}>
+        {!playtest.on && <div style={{ display: 'flex', gap: 8, margin: '16px 0' }}>
           {DIFFS.map(d => (
             <button
               key={d}
@@ -388,9 +405,9 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
               {d}
             </button>
           ))}
-        </div>
+        </div>}
 
-        {genFailed ? (
+        {playtest.on && !playtest.boardVisible ? null : genFailed ? (
           <div style={{ color: 'var(--text-secondary)', fontSize: 13, padding: '20px 0' }}>
             Failed to generate.{' '}
             <button
@@ -405,7 +422,9 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
         ) : (
           <>
             <div style={{ display: 'flex', alignItems: 'center', fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 12px' }}>
-              moves: {moves}&nbsp;&nbsp;par: {par ?? '—'}&nbsp;&nbsp;rack: {rack.length}
+              {playtest.on
+                ? <>moves: {moves}&nbsp;&nbsp;rack: {rack.length}</>
+                : <>moves: {moves}&nbsp;&nbsp;par: {par ?? '—'}&nbsp;&nbsp;rack: {rack.length}</>}
             </div>
 
             {/*
@@ -438,7 +457,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
               rack sits in its own place under the board and covers nothing.
               The opaque background keeps board rows from showing through.
             */}
-            <div style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'var(--bg)', paddingBottom: 8 }}>
+            {!frozen && <div style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'var(--bg)', paddingBottom: 8 }}>
               <Rack
                 tiles={rack}
                 drag={drag}
@@ -448,9 +467,9 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
                 onRackLeave={() => setHover(null)}
                 scale={boardScale}
               />
-            </div>
+            </div>}
 
-            {won && (
+            {won && !playtest.on && (
               <div style={{ color: '#27500A', fontSize: 13, margin: '12px 0' }}>
                 <span className="win-text-in">
                   {par !== null && moves === par
@@ -464,11 +483,13 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 20, margin: '12px 0' }}>
+            {!frozen && <div style={{ display: 'flex', gap: 20, margin: '12px 0' }}>
               <HoverBtn onClick={undo} disabled={moves === 0}>Undo</HoverBtn>
-              <HoverBtn onClick={reset}>Reset</HoverBtn>
-              <HoverBtn onClick={() => generate(diff)}>New</HoverBtn>
-            </div>
+              <HoverBtn onClick={playtest.on ? playtest.reset : reset}>Reset</HoverBtn>
+              {playtest.on
+                ? <ConfirmBtn label="Give up" confirm="Give up for good?" onConfirm={playtest.giveUp} />
+                : <HoverBtn onClick={() => generate(diff)}>New</HoverBtn>}
+            </div>}
 
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 32 }}>
               undos: {undos}
@@ -502,33 +523,5 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
         </div>
       )}
     </div>
-  )
-}
-
-
-function HoverBtn({ onClick, disabled = false, children }: {
-  onClick: () => void
-  disabled?: boolean
-  children: string
-}) {
-  const [hov, setHov] = useState(false)
-  return (
-    <button
-      style={{
-        fontSize: 13,
-        color: disabled ? 'var(--border)' : hov ? 'var(--text-primary)' : 'var(--text-secondary)',
-        background: 'transparent',
-        border: 'none',
-        cursor: disabled ? 'default' : 'pointer',
-        padding: 0,
-        transition: 'color 0.1s ease',
-      }}
-      disabled={disabled}
-      onClick={onClick}
-      onMouseEnter={() => setHov(true)}
-      onMouseLeave={() => setHov(false)}
-    >
-      {children}
-    </button>
   )
 }

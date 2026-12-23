@@ -25,12 +25,16 @@ export interface PlayState {
   invalidCells: Set<string>
 }
 
+/** The part of PlayState that is worth saving; the rest follows from it. */
+export type SavedPlay = Pick<PlayState, 'grid' | 'rack' | 'history' | 'moves' | 'undos'>
+
 export type PlayAction =
   | { type: 'LOAD'; puzzle: Puzzle }
   | { type: 'DROP'; src: DragSrc; target: DropTarget }
   | { type: 'UNDO' }
   | { type: 'RESET_TO_INITIAL'; grid: Grid; rack: Tile[] }
   | { type: 'SET_WON'; won: boolean }
+  | { type: 'RESTORE'; saved: SavedPlay }
 
 export function deepCopyGrid(g: Grid): Grid {
   return g.map(row => [...row])
@@ -141,6 +145,13 @@ export function playReducer(state: PlayState, action: PlayAction): PlayState {
 
     case 'SET_WON':
       return { ...state, won: action.won, invalidCells: new Set() }
+
+    // Resume a saved game mid-puzzle (play-test only, lib/playtest.ts).
+    case 'RESTORE': {
+      const { grid, rack, history, moves, undos } = action.saved
+      const won = rack.length === 0 && validateGrid(grid)
+      return { grid, rack, history, moves, undos, won, invalidCells: rack.length === 0 && !won ? getInvalidCells(grid) : new Set() }
+    }
   }
 }
 

@@ -547,7 +547,8 @@ export function carefulPlayerCost(bag: Tile[], trials = 40, nodeCap = 20_000): {
 }
 
 /** One partition of the bag into valid sets, or null if there is none. For a bag
- * with partitionCount 1 this is THE goal. */
+ * with partitionCount 1 this is THE goal; otherwise long sets are preferred, so a
+ * run of six is not reported as three and three. */
 export function onePartition(bag: Tile[]): LSet[] | null {
   const cnt = countsOf(bag)
   const cur: LSet[] = []
@@ -555,7 +556,7 @@ export function onePartition(bag: Tile[]): LSet[] | null {
     let i = from
     while (i < cnt.length && cnt[i] === 0) i++
     if (i === cnt.length) return true
-    for (const s of setsContaining(cnt, i)) {
+    for (const s of setsContaining(cnt, i).sort((a, b) => b.length - a.length)) {
       if (s[0] !== i) continue
       apply(cnt, s, -1)
       cur.push(s)
@@ -621,6 +622,39 @@ export function rowCombinations(n: number, k: number): number {
 export function boardWork(rows: LSet[], rack: LSet, goal: LSet[]): BoardWork {
   const split = splitRows(rows, goal).filter(Boolean).length
   return { free: freeRackTiles(rows, rack, goal).length, rows: rows.length, split, combinations: rowCombinations(rows.length, split) }
+}
+
+/**
+ * LOCAL FLIP: the same three consecutive values in three or more colours are runs
+ * on the board and groups in the goal, or the other way round, and every board
+ * row involved has to be split. A player who knows that pattern can turn the
+ * block over without thinking about the rest of the board. A row or goal set may
+ * be longer than the block (a run 4-8 covers 5-6-7).
+ *
+ * Returns the number of split rows in the largest such block, or 0. Recorded by
+ * the play-test, not used to choose puzzles: whether it makes them easier is
+ * what the play-test should show.
+ */
+export function localFlipRows(rows: LSet[], goal: LSet[]): number {
+  const isSplit = splitRows(rows, goal)
+  const split = rows.filter((_, i) => isSplit[i])
+  const isGroup = (s: LSet): boolean => s[0] >> 2 === s[1] >> 2
+  /** Most colours for which v..v+2 is a run in `runs` and in a group of `groups` at each value. */
+  const colours = (runs: LSet[], groups: LSet[]): number => {
+    let most = 0
+    for (let v = 1; v <= 11; v++) {
+      const inRun = [0, 1, 2, 3].filter(c => runs.some(s => !isGroup(s) && [v, v + 1, v + 2].every(n => s.includes(n * 4 + c))))
+      const at = (n: number): LSet[] => groups.filter(s => isGroup(s) && s[0] >> 2 === n)
+      for (const a of at(v)) for (const b of at(v + 1)) for (const d of at(v + 2)) {
+        const shared = inRun.filter(c => a.includes(v * 4 + c) && b.includes((v + 1) * 4 + c) && d.includes((v + 2) * 4 + c))
+        most = Math.max(most, shared.length)
+      }
+    }
+    return most
+  }
+  const runRows = colours(split, goal) // one row per colour
+  const groupRows = colours(goal, split) >= 3 ? 3 : 0 // one row per value
+  return Math.max(runRows >= 3 ? runRows : 0, groupRows)
 }
 
 const MIRRORS = [false, true]

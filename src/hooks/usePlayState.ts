@@ -1,6 +1,6 @@
 import { useReducer, useCallback, useRef } from 'react'
 import type { Tile, Grid, DragSrc, Puzzle } from '../types'
-import { playReducer, deepCopyGrid, INITIAL_PLAY_STATE, type DropTarget } from '../lib/playReducer'
+import { playReducer, deepCopyGrid, INITIAL_PLAY_STATE, type DropTarget, type SavedPlay } from '../lib/playReducer'
 
 // The reducer itself (every move, and the finish check) lives in
 // src/lib/playReducer.ts so the harnesses can drive the real thing.
@@ -32,6 +32,12 @@ export function usePlayState() {
     })
   }, [])
 
+  /** Resume `p` part-way through. Reset still goes back to p's own start. */
+  const restore = useCallback((p: Puzzle, saved: SavedPlay) => {
+    initialState.current = { grid: deepCopyGrid(p.grid), rack: [...p.rack] }
+    dispatch({ type: 'RESTORE', saved })
+  }, [])
+
   const setWon = useCallback((won: boolean) => {
     dispatch({ type: 'SET_WON', won })
   }, [])
@@ -39,6 +45,7 @@ export function usePlayState() {
   return {
     grid: state.grid,
     rack: state.rack,
+    history: state.history,
     moves: state.moves,
     undos: state.undos,
     won: state.won,
@@ -47,6 +54,7 @@ export function usePlayState() {
     undo,
     reset,
     loadPuzzle,
+    restore,
     setWon,
   }
 }

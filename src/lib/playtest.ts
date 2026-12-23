@@ -1,0 +1,284 @@
+/**
+ * playtest.ts — the dev-only play-test (?playtest=1): which puzzles, how time is
+ * counted, saving, and exporting. No React. The UI is components/PlaytestPanel.tsx
+ * and hooks/usePlaytest.ts ties the two together.
+ *
+ * Every difficulty number in this project comes from a simulated player. This
+ * records what a PERSON does with 12 puzzles, so that those numbers can be
+ * checked. Nothing here changes how puzzles are generated.
+ *
+ * TO REMOVE THE MODE: delete the three files above, playtest.verify.ts (and its
+ * entry in scripts/verify-all.mjs) and scripts/verify-playtest.mjs, then the
+ * `playtest` lines in PlayScreen.tsx, `restore` in usePlayState.ts and RESTORE in
+ * playReducer.ts.
+ */
+import type { Puzzle, Tile } from '../types'
+import { boardWork, carefulPlayerCost, idxOf, localFlipRows, onePartition, partitionCount, rowSets } from './difficultyProxy'
+import { generatePuzzle } from './generator'
+import type { SavedPlay } from './playReducer'
+
+export const PLAYTEST_KEY = 'puzzikub_playtest'
+const VERSION = 1
+
+export const isPlaytestUrl = (search: string): boolean => new URLSearchParams(search).get('playtest') === '1'
+
+// ------------------------------------------------------- picking puzzles ---
+
+/** `search` = searchGenerator.ts; `shipped` = the normal mix every player gets. */
+export interface Slot { source: 'search' | 'shipped'; tier: 'hard' | 'extreme' }
+const SLOTS: Slot[] = [
+  ...Array.from({ length: 4 }, (): Slot => ({ source: 'search', tier: 'hard' })),
+  ...Array.from({ length: 4 }, (): Slot => ({ source: 'search', tier: 'extreme' })),
+  ...Array.from({ length: 4 }, (): Slot => ({ source: 'shipped', tier: 'extreme' })),
+]
+export const PUZZLES = SLOTS.length
+
+export function shuffledSlots(): Slot[] {
+  const a = [...SLOTS]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+export interface Measures {
+  carefulPlayer: number
+  startingRows: number
+  splitRows: number
+  rowCombinations: number
+  localFlipRows: number
+  /** Solutions of the bag, up to 100. Above 1, the row measures compare the board
+   * with one of them only. Search puzzles always have 1. */
+  solutions: number
+}
+
+export type HowSolved = 'worked it out' | 'trial and error' | 'spotted a pattern'
+export interface Rating { hard: number | null; fun: number | null; how: HowSolved | null; note: string }
+const NO_RATING: Rating = { hard: null, fun: null, how: null, note: '' }
+export const isRated = (r: Rating): boolean => r.hard !== null && r.fun !== null && r.how !== null
+
+export interface Result {
+  outcome: 'solved' | 'gave up'
+  /** As on screen when the puzzle ended, so since the last reset. Undone moves count. */
+  moves: number
+  undos: number
+  resets: number
+  /** The same two, over the whole puzzle, including what was played before a reset. */
+  movesAllAttempts: number
+  undosAllAttempts: number
+  activeSeconds: number
+}
+
+export interface Entry extends Slot {
+  puzzle: Puzzle
+  measures: Measures
+  result: Result | null
+  rating: Rating
+}
+
+/** Generate the puzzle for one slot (up to about half a second), or null. */
+export function makeEntry(slot: Slot): Entry | null {
+  const puzzle = generatePuzzle(slot.tier, slot.source === 'search' ? 'search' : undefined)
+  if (!puzzle) return null
+  const bag = [...puzzle.grid.flat().filter((t): t is Tile => t !== null), ...puzzle.rack]
+  const goal = onePartition(bag)
+  if (!goal) return null
+  const rows = rowSets(puzzle.grid)
+  const work = boardWork(rows, puzzle.rack.map(idxOf), goal)
+  return {
+    ...slot,
+    puzzle,
+    measures: {
+      carefulPlayer: Math.round(carefulPlayerCost(bag).mean * 10) / 10,
+      startingRows: work.rows,
+      splitRows: work.split,
+      rowCombinations: work.combinations,
+      localFlipRows: localFlipRows(rows, goal),
+      solutions: partitionCount(bag, 100),
+    },
+    result: null,
+    rating: NO_RATING,
+  }
+}
+
+/** The answer shown after "Give up": the sets as tiles, plus whether others exist. */
+export function solutionOf(p: Puzzle): { sets: Tile[][]; only: boolean } {
+  const bag = [...p.grid.flat().filter((t): t is Tile => t !== null), ...p.rack]
+  const left = [...bag]
+  const sets = (onePartition(bag) ?? []).map(s => s.map(i => left.splice(left.findIndex(t => idxOf(t) === i), 1)[0]))
+  return { sets, only: partitionCount(bag, 2) === 1 }
+}
+
+// --------------------------------------------------------------- session ---
+
+export type Phase =
+  | 'playing'
+  | 'rating' // over, but source, tier and par are still hidden
+  | 'reveal'
+  | 'done'
+
+/** The puzzle being played now. */
+export interface Attempt {
+  play: SavedPlay
+  activeMs: number
+  resets: number
+  /** Moves and undos made before earlier resets. */
+  movesBefore: number
+  undosBefore: number
+}
+
+export interface Session {
+  version: number
+  startedAt: string
+  entries: Entry[]
+  index: number
+  phase: Phase
+  attempt: Attempt
+}
+
+const freshAttempt = (p: Puzzle): Attempt => ({
+  play: { grid: p.grid, rack: p.rack, history: [], moves: 0, undos: 0 },
+  activeMs: 0, resets: 0, movesBefore: 0, undosBefore: 0,
+})
+
+export const newSession = (entries: Entry[], startedAt = new Date().toISOString()): Session =>
+  ({ version: VERSION, startedAt, entries, index: 0, phase: 'playing', attempt: freshAttempt(entries[0].puzzle) })
+
+export const currentEntry = (s: Session): Entry => s.entries[s.index]
+
+const withEntry = (s: Session, change: Partial<Entry>): Session =>
+  ({ ...s, entries: s.entries.map((e, i) => (i === s.index ? { ...e, ...change } : e)) })
+
+export const recordPlay = (s: Session, play: SavedPlay): Session =>
+  s.phase === 'playing' ? { ...s, attempt: { ...s.attempt, play } } : s
+
+export const addTime = (s: Session, ms: number): Session =>
+  s.phase === 'playing' && ms > 0 ? { ...s, attempt: { ...s.attempt, activeMs: s.attempt.activeMs + ms } } : s
+
+/** Count a reset and bank its moves. A reset with nothing to undo is not one. */
+export function recordReset(s: Session): Session {
+  const a = s.attempt
+  if (s.phase !== 'playing' || a.play.moves === 0) return s
+  const { grid, rack } = currentEntry(s).puzzle
+  return {
+    ...s,
+    attempt: {
+      ...a,
+      play: { grid, rack, history: [], moves: 0, undos: 0 },
+      resets: a.resets + 1,
+      movesBefore: a.movesBefore + a.play.moves,
+      undosBefore: a.undosBefore + a.play.undos,
+    },
+  }
+}
+
+export function finish(s: Session, outcome: Result['outcome']): Session {
+  if (s.phase !== 'playing') return s
+  const { play, activeMs, resets, movesBefore, undosBefore } = s.attempt
+  return {
+    ...withEntry(s, {
+      result: {
+        outcome,
+        moves: play.moves,
+        undos: play.undos,
+        resets,
+        movesAllAttempts: movesBefore + play.moves,
+        undosAllAttempts: undosBefore + play.undos,
+        activeSeconds: Math.round(activeMs / 1000),
+      },
+    }),
+    phase: 'rating',
+  }
+}
+
+export const rate = (s: Session, change: Partial<Rating>): Session =>
+  s.phase === 'rating' ? withEntry(s, { rating: { ...currentEntry(s).rating, ...change } }) : s
+
+export const reveal = (s: Session): Session =>
+  s.phase === 'rating' && isRated(currentEntry(s).rating) ? { ...s, phase: 'reveal' } : s
+
+export function next(s: Session): Session {
+  if (s.phase !== 'reveal') return s
+  if (s.index + 1 === s.entries.length) return { ...s, phase: 'done' }
+  return { ...s, index: s.index + 1, phase: 'playing', attempt: freshAttempt(s.entries[s.index + 1].puzzle) }
+}
+
+// ---------------------------------------------------------------- timing ---
+
+/** A visible tab reports every few seconds. A much longer silence means the
+ * computer was asleep, which is a break like any other. */
+export const TICK_MS = 5_000
+const ASLEEP_MS = 60_000
+
+/** Counts time only between two calls that both found the player looking. */
+export class ActiveClock {
+  private last: number | null = null
+  /** Milliseconds to add since the previous call; `looking` = keep counting from now. */
+  lap(now: number, looking: boolean): number {
+    const ms = this.last === null ? 0 : now - this.last
+    this.last = looking ? now : null
+    return ms > 0 && ms < ASLEEP_MS ? ms : 0
+  }
+}
+
+// ---------------------------------------------------------------- saving ---
+
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+/** False if the browser refused (private mode, storage full). */
+export function saveSession(s: Session, store: Store = localStorage): boolean {
+  try { store.setItem(PLAYTEST_KEY, JSON.stringify(s)); return true } catch { return false }
+}
+
+/** The saved session, or null if there is none or it cannot be used. */
+export function loadSession(store: Store = localStorage): Session | null {
+  try {
+    const s = JSON.parse(store.getItem(PLAYTEST_KEY) ?? 'null') as Session | null
+    const usable = s?.version === VERSION && s.entries.length === PUZZLES && !!s.entries[s.index]?.puzzle &&
+      ['playing', 'rating', 'reveal', 'done'].includes(s.phase) &&
+      Array.isArray(s.attempt.play.grid) && Array.isArray(s.attempt.play.rack) && Array.isArray(s.attempt.play.history)
+    return usable ? s : null
+  } catch { return null }
+}
+
+export function clearSession(store: Store = localStorage): void {
+  try { store.removeItem(PLAYTEST_KEY) } catch { /* nothing to clear */ }
+}
+
+// ------------------------------------------------------------- exporting ---
+
+const face = (t: Tile | null): string => (t ? `${t.n}${t.c}` : '.')
+
+/** Finished puzzles only: the ones still to come would give their source away. */
+export function exportResults(s: Session, exportedAt = new Date().toISOString()): string {
+  const results = s.entries.flatMap((e, i) => e.result ? [{
+    position: i + 1,
+    source: e.source,
+    archetypeId: e.puzzle.archetypeId ?? null,
+    tier: e.tier,
+    par: e.puzzle.optimalMoves,
+    ...e.result,
+    ...e.rating,
+    measures: e.measures,
+    board: e.puzzle.grid.map(r => r.map(face).join(' ')),
+    rack: e.puzzle.rack.map(face).join(' '),
+  }] : [])
+  return JSON.stringify({ playtest: VERSION, startedAt: s.startedAt, exportedAt, puzzles: s.entries.length, finished: results.length, results }, null, 2)
+}
+
+/** Copy, falling back to a hidden textarea: over plain http (a phone on the local
+ * network) navigator.clipboard does not exist. False if both ways fail. */
+export async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true } catch { /* fall through */ }
+  const el = document.createElement('textarea')
+  el.value = text
+  // index.css turns text selection off everywhere, which would copy nothing.
+  el.style.cssText = 'position:fixed;top:0;left:0;opacity:0;user-select:text;-webkit-user-select:text'
+  document.body.appendChild(el)
+  try {
+    el.select()
+    el.setSelectionRange(0, text.length)
+    return document.execCommand('copy')
+  } catch { return false } finally { el.remove() }
+}

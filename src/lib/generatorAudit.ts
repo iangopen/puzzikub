@@ -21,7 +21,7 @@ import { solveBagM2 } from './solver'
 import { formsValidSetAlone, existsNoRelocationWin } from './archetypes'
 import {
   partitionCount, trapDensity, myopicCascade, guessworkCost, boardTraps, techniqueLadder,
-  solvedByTrick, carefulPlayerCost, shapeSig, boardWork, onePartition, rowSets, idxOf, type BoardWork,
+  solvedByTrick, carefulPlayerCost, shapeSig, boardWork, localFlipRows, onePartition, rowSets, idxOf, type BoardWork,
 } from './difficultyProxy'
 
 const N = Number(process.argv[2] ?? 200)
@@ -110,6 +110,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
   let trick2 = 0
   let one = 0
   const careful: number[] = []
+  const flips: number[] = []
   const work: BoardWork[] = [] // one-solution puzzles only: otherwise 'the goal' is not defined
   const sols: number[] = []
   const deadFrac: number[] = []
@@ -136,7 +137,9 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
     sols.push(pc)
     if (pc === 1) {
       one++
-      work.push(boardWork(rowSets(p.grid), p.rack.map(idxOf), onePartition(bag)!))
+      const goal = onePartition(bag)!
+      work.push(boardWork(rowSets(p.grid), p.rack.map(idxOf), goal))
+      flips.push(localFlipRows(rowSets(p.grid), goal))
     }
     if (solvedByTrick(bag)) trick++
     if (solvedByTrick(bag, 2)) trick2++
@@ -198,6 +201,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
       split: dist(work.map(w => w.split)),
       rows: dist(work.map(w => w.rows)),
       combos: [0.1, 0.5, 0.9].map(q => f1(pct(combos, q))).join(' / '),
+      flip: `${(100 * flips.filter(x => x > 0).length / flips.length).toFixed(0)}% (${dist(flips)})`,
     },
   })
   if (THOUGHT_ONLY) { process.stderr.write(`done ${label}\n`); return }
@@ -249,6 +253,7 @@ print('D. Does it need real thought? (careful player is a proxy, not checked aga
 print('F. What the starting board gives away (puzzles with one solution only)', [
   ['n', 'n'], ['free', 'free rack tiles (tiles:puzzles)'], ['split', 'rows that must be split (rows:puzzles)'],
   ['rows', 'starting rows (rows:puzzles)'], ['combos', 'row combinations p10 / p50 / p90'],
+  ['flip', 'has a local flip (localFlipRows:puzzles)'],
 ], tableF)
 if (searchRows.length) {
   console.log('\n### E. Search generator: candidates refused, by reason\n')

@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. Needs Ian's play-test.*
+*Last updated: 2026-12-23 — on branch `search-generator` (off `main`, NOT merged, NOT deployed): the search generator now chooses rack and board together, so the board no longer gives the answer away. Reachable only by `?forceArchetype=search`. A dev-only play-test mode, `?playtest=1`, is ready for Ian to use.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,7 +16,7 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 13 engine harnesses + verify:mobile + verify:library  (~6 min)
+npm run verify        build + lint + 14 engine harnesses + verify:mobile + verify:library  (~6 min)
 npm run verify:full   the same + valueGroupPlanner                                  (~8 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
@@ -809,6 +809,9 @@ src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter] [th
 src/lib/searchGenerator.ts   the SEARCH generator (dev flag only, hard + extreme)
 src/lib/setGoalPlanner.ts    par for any list of goal sets, any number of duplicates
 src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
+src/lib/playtest.ts          ?playtest=1 (dev only): puzzles, timing, saving, export.
+                             UI in components/PlaytestPanel.tsx, glue in
+                             hooks/usePlaytest.ts. Its header says how to remove it
 ```
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
@@ -821,6 +824,9 @@ LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
 opens on hard, rack usable at 100% on a 390px phone without scrolling, fit at every
 scale, generation time, one puzzle per tier and device played to a win in par;
 rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
+
+**Play-test mode in a browser — `node scripts/verify-playtest.mjs`** (32 checks at desktop
+size, 30 by touch at 390px, side by side, under a minute). Not part of `npm run verify`.
 
 **Browser checks — `npm run verify:mobile` (174 checks: mobile 42, wide 24,
 touch 54, touch again on forced chain 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
@@ -845,6 +851,8 @@ src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proo
                                           invariants, replay, pinned par, and
                                           four broken variants that must fail)
 src/lib/runOrder.verify.ts           15   (a run must read ascending on the board)
+src/lib/playtest.verify.ts            36   (4/4/4 split, save and restore, hidden time,
+                                          export, localFlipRows on hand-made puzzles)
 src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
                                           solution, trick fails, no win without moving
                                           a tile, no free rack tile, enough split rows,
@@ -860,6 +868,34 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-23 — play-test mode (branch `search-generator`): NOT merged, NOT deployed
+**Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=1
+12 puzzles in random order: 4 search hard, 4 search extreme, 4 shipped extreme. Source,
+tier and par stay hidden until the three questions are answered. Progress lives in
+`localStorage['puzzikub_playtest']`, per browser and per address.
+
+**Verified (harness 36/0; browser 32/0 desktop, 30/0 at 390px):**
+- Solve, give up, refresh mid-puzzle (same tiles, moves, undo history and clock), copy
+  part-way, copy without `navigator.clipboard`, start over. Hidden-tab time is not counted.
+- No source, tier or par in the page text or HTML before a puzzle is rated.
+- Without the flag the page's HTML is identical to the previous commit at 22 compared
+  steps (same random numbers), and screenshots differ only by render noise.
+- `localFlipRows` (in `difficultyProxy.ts`): above 0 in 37% of 150 search hard and 45% of
+  150 search extreme puzzles; 32% and 43% of 600 each. Recorded, never filtered on.
+
+**Reading the results:**
+- ***Shipped par cannot be compared with search par.*** On 118 of 120 shipped extreme
+  puzzles the search planner found a route shorter than par, by 10 to 12 moves on average for the
+  trap archetypes (e.g. decoy par 25, found 15). It did on 0 of 40 search puzzles. So "under par" on a shipped
+  puzzle says nothing. The export has every board and rack, so this can be recomputed.
+- `moves` and `undos` are since the last reset, as on screen; `movesAllAttempts` and
+  `undosAllAttempts` cover the whole puzzle.
+- `measures.solutions` above 1 (some shipped puzzles): the row measures compare the board
+  with one of the solutions only.
+
+**Open:** Ian's play-test itself. Then: whether shipped par should be recomputed with
+`setGoalPlanner`, and whether `localFlipRows` goes with lower hardness ratings.
+
 ### 2026-12-23 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
 Numbers, method and printed puzzles: **`GENERATOR_AUDIT.md` §9** (§8 = the first version).
 ***No person has tested the difficulty. Every score below is a proxy.***
@@ -884,7 +920,7 @@ Numbers, method and printed puzzles: **`GENERATOR_AUDIT.md` §9** (§8 = the fir
   without it about half of the hard boards broke it.
 
 **Open:**
-- Ian's play-test.
+- Ian's play-test (`?playtest=1`, above).
 - Merging with `generator-uniqueness-tiers`: its par bands (17-24, 25-32) would refuse most
   search puzzles. Already copied from it: `playReducer.ts`, the `partitionCount` fix, the
   ascending rule, the memo-key fix, the sticky rack.
