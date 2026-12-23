@@ -7,7 +7,8 @@
  * difficultyProxy.ts. Output is Markdown tables on stdout. `filter` is a
  * comma-separated list of row-label substrings (e.g. "decoy,SHIPPED MIX / hard").
  *
- * A third argument, `thought`, prints only tables A and D: D holds the columns
+ * A third argument, `thought`, prints only tables A, D and F. F is what the
+ * starting board gives away (free rack tiles, rows to split); D holds the columns
  * that say whether a puzzle needs real thought (trick-solved %, shapes, the
  * careful-player score) and skips the slow proxies of table B.
  *   npx tsx src/lib/generatorAudit.ts 400 "SHIPPED MIX,search" thought
@@ -20,7 +21,7 @@ import { solveBagM2 } from './solver'
 import { formsValidSetAlone, existsNoRelocationWin } from './archetypes'
 import {
   partitionCount, trapDensity, myopicCascade, guessworkCost, boardTraps, techniqueLadder,
-  solvedByTrick, carefulPlayerCost, shapeSig,
+  solvedByTrick, carefulPlayerCost, shapeSig, boardWork, onePartition, rowSets, idxOf, type BoardWork,
 } from './difficultyProxy'
 
 const N = Number(process.argv[2] ?? 200)
@@ -71,6 +72,7 @@ interface Row { label: string; cells: Record<string, string> }
 const tableA: Row[] = []
 const tableB: Row[] = []
 const tableD: Row[] = []
+const tableF: Row[] = []
 const mix: string[] = []
 const searchRows: string[] = []
 let invariantFailures = 0
@@ -108,6 +110,7 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
   let trick2 = 0
   let one = 0
   const careful: number[] = []
+  const work: BoardWork[] = [] // one-solution puzzles only: otherwise 'the goal' is not defined
   const sols: number[] = []
   const deadFrac: number[] = []
   const plaus: number[] = []
@@ -131,7 +134,10 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
     const pc = partitionCount(bag, 1000)
     if (pc === 0) oracleDisagreements++ // solveBagM2 says solvable, the counter found none
     sols.push(pc)
-    if (pc === 1) one++
+    if (pc === 1) {
+      one++
+      work.push(boardWork(rowSets(p.grid), p.rack.map(idxOf), onePartition(bag)!))
+    }
     if (solvedByTrick(bag)) trick++
     if (solvedByTrick(bag, 2)) trick2++
     careful.push(carefulPlayerCost(bag).mean)
@@ -183,6 +189,17 @@ function audit(label: string, diff: Difficulty, force?: ForceType): void {
       ms: `${f1(pct(times, 0.5))} / ${f1(pct(times, 0.95))}`,
     },
   })
+  const combos = work.map(w => w.combinations)
+  if (work.length) tableF.push({
+    label,
+    cells: {
+      n: String(work.length),
+      free: dist(work.map(w => w.free)),
+      split: dist(work.map(w => w.split)),
+      rows: dist(work.map(w => w.rows)),
+      combos: [0.1, 0.5, 0.9].map(q => f1(pct(combos, q))).join(' / '),
+    },
+  })
   if (THOUGHT_ONLY) { process.stderr.write(`done ${label}\n`); return }
   tableB.push({
     label,
@@ -229,6 +246,10 @@ print('D. Does it need real thought? (careful player is a proxy, not checked aga
   ['shapes', 'distinct shapes'], ['boards', 'distinct starting boards'],
   ['careful', 'careful player undos p10 / p50 / p90'], ['par', 'par range'], ['ms', 'gen ms p50 / p95'],
 ], tableD)
+print('F. What the starting board gives away (puzzles with one solution only)', [
+  ['n', 'n'], ['free', 'free rack tiles (tiles:puzzles)'], ['split', 'rows that must be split (rows:puzzles)'],
+  ['rows', 'starting rows (rows:puzzles)'], ['combos', 'row combinations p10 / p50 / p90'],
+], tableF)
 if (searchRows.length) {
   console.log('\n### E. Search generator: candidates refused, by reason\n')
   console.log('| row | goals drawn | not unique | trick solves it | no rack worked | survived | racks tried | rack is a set alone | rest cannot be laid out | shares too many rows | win without moving a tile | that search ran out | par did not replay |')

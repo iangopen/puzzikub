@@ -20,7 +20,7 @@ export type Counts = Int8Array // index = n * 4 + colourIndex
 /** A set as sorted label indices. */
 export type LSet = number[]
 
-const idxOf = (t: Tile): number => t.n * 4 + COLORS.indexOf(t.c)
+export const idxOf = (t: Tile): number => t.n * 4 + COLORS.indexOf(t.c)
 
 export function countsOf(bag: Tile[]): Counts {
   const cnt = new Int8Array(NV * 4)
@@ -544,6 +544,83 @@ export function carefulPlayerCost(bag: Tile[], trials = 40, nodeCap = 20_000): {
     if (rec() === -1) capped++
   }
   return { mean: undone / trials, capped }
+}
+
+/** One partition of the bag into valid sets, or null if there is none. For a bag
+ * with partitionCount 1 this is THE goal. */
+export function onePartition(bag: Tile[]): LSet[] | null {
+  const cnt = countsOf(bag)
+  const cur: LSet[] = []
+  const rec = (from: number): boolean => {
+    let i = from
+    while (i < cnt.length && cnt[i] === 0) i++
+    if (i === cnt.length) return true
+    for (const s of setsContaining(cnt, i)) {
+      if (s[0] !== i) continue
+      apply(cnt, s, -1)
+      cur.push(s)
+      if (rec(i)) return true
+      cur.pop()
+      apply(cnt, s, +1)
+    }
+    return false
+  }
+  return rec(4) ? cur : null
+}
+
+/** The standing rows of a board as label sets (one per horizontal segment). */
+export function rowSets(grid: Grid): LSet[] {
+  const out: LSet[] = []
+  for (const row of grid) {
+    let cur: LSet = []
+    for (const t of [...row, null]) {
+      if (t) cur.push(idxOf(t))
+      else { if (cur.length) out.push(cur.sort((a, b) => a - b)); cur = [] }
+    }
+  }
+  return out
+}
+
+export interface BoardWork {
+  /** Rack tiles that finish a row: added to some starting row they give exactly a goal set. */
+  free: number
+  /** Starting rows. */
+  rows: number
+  /** Rows whose tiles are not all inside one goal set, so the player must break them. */
+  split: number
+  /** rowCombinations(rows, split). */
+  combinations: number
+}
+
+/** For each starting row: must it be broken? */
+export const splitRows = (rows: LSet[], goal: LSet[]): boolean[] =>
+  rows.map(r => !goal.some(g => r.every(x => g.includes(x))))
+
+/** Rack labels that finish a row the moment they are dropped on it. */
+export function freeRackTiles(rows: LSet[], rack: LSet, goal: LSet[]): LSet {
+  const goals = new Set(goal.map(s => s.join()))
+  return rack.filter(x => rows.some(r => goals.has([...r, x].sort((a, b) => a - b).join())))
+}
+
+/**
+ * Roughly how many choices of rows to break a player tries, fewest rows first,
+ * before reaching the right one: C(n,0) + ... + C(n,k-1) + C(n,k)/2.
+ */
+export function rowCombinations(n: number, k: number): number {
+  let sum = 0
+  let c = 1 // C(n, i)
+  for (let i = 0; i < k; i++) { sum += c; c = c * (n - i) / (i + 1) }
+  return sum + c / 2
+}
+
+/**
+ * PROXY 9 — BOARD WORK. The careful player (proxy 8) looks at the bag alone, so
+ * it cannot see that the starting board gives part of the answer away. This one
+ * compares the board with the goal. It has NOT been checked on people either.
+ */
+export function boardWork(rows: LSet[], rack: LSet, goal: LSet[]): BoardWork {
+  const split = splitRows(rows, goal).filter(Boolean).length
+  return { free: freeRackTiles(rows, rack, goal).length, rows: rows.length, split, combinations: rowCombinations(rows.length, split) }
 }
 
 const MIRRORS = [false, true]
