@@ -6,6 +6,7 @@
  * the "moves: N par: P rack: K" status line, computed styles). Nothing in
  * src/ exposes test hooks, and none should be added for these scripts.
  */
+import { rmSync } from 'node:fs'
 import { createServer } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
@@ -13,17 +14,24 @@ import { sleep } from './cdp.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
-/** Start the real Vite dev server (base '/puzzikub/') on a free port. */
+/**
+ * Start the real Vite dev server (base '/puzzikub/') on a free port, with a dependency cache
+ * of its own. Sharing node_modules/.vite broke the first run in a fresh checkout: verify-all
+ * starts five rigs at once, each filled the empty cache, and one page load failed (EPERM on
+ * renaming .vite/deps_temp_*). It also keeps the rigs off the cache of a running `npm run dev`.
+ */
 export async function startServer() {
+  const cacheDir = resolve(ROOT, `node_modules/.vite-rig-${process.pid}`)
   const server = await createServer({
     root: ROOT,
     configFile: resolve(ROOT, 'vite.config.ts'),
+    cacheDir,
     logLevel: 'error',
     server: { port: 5199, strictPort: false, host: '127.0.0.1' },
   })
   await server.listen()
   const url = server.resolvedUrls.local[0] // e.g. http://127.0.0.1:5199/puzzikub/
-  return { url, close: () => server.close() }
+  return { url, close: async () => { await server.close(); rmSync(cacheDir, { recursive: true, force: true }) } }
 }
 
 // ---------------------------------------------------------------- checks ---
