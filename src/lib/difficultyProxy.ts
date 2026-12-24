@@ -554,6 +554,126 @@ export function carefulPlayerCost(bag: Tile[], trials = 40, nodeCap = 20_000): {
   return { mean: undone / trials, capped }
 }
 
+/** Highest grade lookaheadGrade looks for; anything harder is reported as one more. */
+export const MAX_GRADE = 4
+
+export interface Lookahead {
+  /** Highest grade any step needed: 0..MAX_GRADE, or MAX_GRADE + 1 = harder than that. */
+  grade: number
+  /** Steps taken at each grade, index 0..MAX_GRADE + 1. */
+  steps: number[]
+  /** Steps no reasoning can force, because more than one solution was left. Not graded.
+   * Always 0 for a bag with one solution. */
+  choices: number
+  /** Every set in the order it was committed. */
+  order: LSet[]
+}
+
+/**
+ * PROXY 9 — LOOKAHEAD GRADE: how many steps ahead a player has to look.
+ * ***IT HAS NOT BEEN CONFIRMED BY PEOPLE.*** Play-test round 3 is a first, small test.
+ *
+ * The bag is solved one set at a time, always by the lowest grade that makes progress:
+ *
+ *   grade 0      a tile has only one set it can still join
+ *   grade d >= 1 all but one of a tile's sets lead to a contradiction at level d
+ *
+ * To test a set, commit it and play out every grade 0 step. Level 1 is a contradiction
+ * when some tile then has no set left. Level d is also one when some tile has every one
+ * of its sets contradicted at level d - 1.
+ *
+ * There is NO limit on the work, so a grade is never cut short. Three things keep it fast
+ * and none can change the answer (lookahead.verify.ts compares with the literal
+ * definition): only a table without a solution can contradict itself, so the
+ * solver skips the others; a tile can only be decided if exactly one of its sets is
+ * part of a solution; and tables already tested are remembered.
+ */
+export function lookaheadGrade(bag: Tile[]): Lookahead {
+  const cnt = countsOf(bag)
+  const steps = new Array<number>(MAX_GRADE + 2).fill(0)
+  const order: LSet[] = []
+  let choices = 0
+  const labels = [...new Set(bag.map(idxOf))].sort((a, b) => a - b)
+  const done = (): boolean => labels.every(i => cnt[i] === 0)
+
+  const canFinish = new Map<string, boolean>()
+  const finishable = (key: string): boolean => {
+    let ok = canFinish.get(key)
+    if (ok === undefined) canFinish.set(key, ok = done() || solvable(cnt))
+    return ok
+  }
+  /** Per table: contradicted from level `yes` on, not contradicted up to level `no`. */
+  const known = new Map<string, { yes: number; no: number }>()
+
+  /** Is the table, as it stands in `cnt`, a contradiction at `level`? */
+  const contradiction = (level: number): boolean => {
+    const key = cnt.join('')
+    if (finishable(key)) return false
+    let k = known.get(key)
+    if (!k) known.set(key, k = { yes: Infinity, no: 0 })
+    if (level >= k.yes) return true
+    if (level <= k.no) return false
+    const played: LSet[] = []
+    let bad = false
+    for (;;) {
+      let forced = -1
+      for (const i of labels) {
+        if (cnt[i] === 0) continue
+        const n = countSets(cnt, i)
+        if (n === 0) { bad = true; break }
+        if (n === 1 && forced < 0) forced = i
+      }
+      if (bad || forced < 0) break
+      const only = setsContaining(cnt, forced)[0]
+      apply(cnt, only, -1)
+      played.push(only)
+    }
+    if (bad) k.yes = 1
+    else if (level > 1) bad = labels.some(i => cnt[i] > 0 && setsContaining(cnt, i).every(s => refuted(s, level - 1)))
+    for (const s of played) apply(cnt, s, +1)
+    if (bad) k.yes = Math.min(k.yes, level)
+    else k.no = level
+    return bad
+  }
+  const refuted = (s: LSet, level: number): boolean => {
+    apply(cnt, s, -1)
+    const bad = contradiction(level)
+    apply(cnt, s, +1)
+    return bad
+  }
+  const partOfSolution = (s: LSet): boolean => {
+    apply(cnt, s, -1)
+    const ok = finishable(cnt.join(''))
+    apply(cnt, s, +1)
+    return ok
+  }
+
+  if (bag.length === 0 || !solvable(cnt)) return { grade: 0, steps, choices, order }
+  while (!done()) {
+    let pick: LSet | null = null
+    let level = 0
+    for (const i of labels) if (cnt[i] > 0 && countSets(cnt, i) === 1) { pick = setsContaining(cnt, i)[0]; break }
+    if (!pick) {
+      // Tiles with exactly one set that is part of a solution: the only ones that can be decided.
+      const open = labels.filter(i => cnt[i] > 0).map(i => {
+        const sets = setsContaining(cnt, i)
+        return { right: sets.filter(partOfSolution), wrong: sets.filter(s => !partOfSolution(s)) }
+      })
+      const decidable = open.filter(o => o.right.length === 1)
+      for (level = 1; level <= MAX_GRADE && !pick; level++)
+        pick = decidable.find(o => o.wrong.every(s => refuted(s, level)))?.right[0] ?? null
+      if (pick) level--
+      else if (decidable.length) pick = decidable[0].right[0] // level is MAX_GRADE + 1 here
+      else { pick = open[0].right[0]; level = -1 }
+    }
+    apply(cnt, pick, -1)
+    order.push(pick)
+    if (level < 0) choices++
+    else steps[level]++
+  }
+  return { grade: steps.reduce((g, n, i) => (n > 0 ? i : g), 0), steps, choices, order }
+}
+
 /** One partition of the bag into valid sets, or null if there is none. For a bag
  * with partitionCount 1 this is THE goal; otherwise long sets are preferred, so a
  * run of six is not reported as three and three. */
