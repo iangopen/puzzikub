@@ -7,12 +7,13 @@
  * the 48 forms, and which puzzles a browser has seen. Prints no boards.
  */
 import { makeTile, type Difficulty, type Grid, type Puzzle, type Tile } from '../types'
-import { BANK, FORMS, gridText, inForm, nextPuzzle, rackText, SEEN_KEY, toPuzzle, type Bank, type StoredPuzzle } from './bank'
-import { bagOf, boardProblems, COUNT, highest, PAR_SEARCHES, problems, ROUTES, RULES, stepProblems } from './bankRules'
+import { BANK, formDrop, FORMS, gridText, inForm, nextPuzzle, rackText, SEEN_KEY, toPuzzle, type Bank, type StoredPuzzle } from './bank'
+import { bagOf, boardProblems, COUNT, highest, needsMargin, PAR_SEARCHES, problems, ROUTES, RULES, stepProblems } from './bankRules'
 import { children, PROCESSES } from './childJobs'
 import { lookaheadGrade, shapeSig } from './difficultyProxy'
 import { shortestRoute } from './generator'
 import type { Drop } from './mixedGoalPlanner'
+import { replay } from './searchGenerator'
 import { boardSets } from './validator'
 
 const TIERS = Object.keys(RULES) as Difficulty[]
@@ -127,6 +128,16 @@ if (WORKER) {
     refused('the three-rule trick solves it', block, 0, null)
     refused('not the size of its tier', block, 0, null)
     refused('two starting sets touch', make(['5r 6r 7r 9r 9b 9a .', '. . . . . . .'], '8r'), 0, null)
+    // The first row with tiles, moved until it stands against the left or the right edge.
+    const AT_EDGE = 'a set stands against the edge of a row with room for a margin'
+    const push = (toLeft: boolean): Grid => good.grid.map((r, i) => (i !== row ? r : toLeft ? [...r.slice(1), r[0]] : [r[r.length - 1], ...r.slice(0, -1)]))
+    refused(AT_EDGE, { ...good, grid: push(true) })
+    refused(AT_EDGE, { ...good, grid: push(false) })
+    // Rows with room for one margin only: it belongs where a run can grow.
+    const edge = (text: string): boolean => needsMargin(make([text], '9b').grid)
+    check('one margin, on the side of the run that can grow: allowed', !edge('. 3r 4r 5r 6r 7r . 9b 10b 11b 12b 13b') && !edge('1r 2r 3r 4r 5r . 8b 9b 10b 11b 12b .'))
+    check('refused: one margin, on the side of the run that cannot', edge('3r 4r 5r 6r 7r . 9b 10b 11b 12b 13b .') && edge('. 1r 2r 3r 4r 5r . 8b 9b 10b 11b 12b'))
+    check('no room for a margin at all: allowed', !edge('3r 4r 5r 6r 7r 8r . 8b 9b 10b 11b 12b'))
     refused('a rack tile finishes a standing row', make(['5r 6r 7r . .', '. . . . .'], '8r'), 0, null)
     refused('too few rows to split', make(['5r 6r 7r . .', '. . . . .'], '8r'), 0, null)
     refused('too many rows are finished already', make(['1r 2r 3r .', '1b 2b 3b .', '9r 9b 9a .', '11k 12k 13k .', '5a 6a 7a .'], '9k'), 0, null)
@@ -163,6 +174,14 @@ if (WORKER) {
     const boards = new Set(plain.map(p => shapeSig(p.grid, []))).size
     check(`${diff}: no two share a shape or a starting board`, shapes === COUNT && boards === COUNT, `${shapes} shapes, ${boards} boards`)
   }
+  // Mirroring reverses the columns, so a margin on the left has to come back on the right.
+  const wrong = (p: Puzzle, route: Drop[]): number => FORMS.filter(f => {
+    const q = inForm(p, f)
+    const end = replay(q.grid, q.rack, route.map(d => formDrop(d, p, f)))
+    return needsMargin(q.grid) || !end.won || end.moves !== p.optimalMoves
+  }).length
+  const bad = TIERS.flatMap(d => BANK[d].puzzles.flatMap((s, k) => [true, false].map((w, i) => wrong(toPuzzle(s, d, w), ROUTES[d][k][i]))))
+  check('all 48 forms, 24 of them mirrored: the margins hold and par is reached by replay, on every board', bad.length === 8 * COUNT && bad.every(n => n === 0), `${bad.length * FORMS.length} boards`)
   check('no template in any tier', TIERS.every(d => BANK[d].puzzles.every(s => s.a === 'search')))
   check('the grade is the one a fresh look gives', TIERS.every(d => BANK[d].puzzles.every(s => lookaheadGrade(bagOf(toPuzzle(s, d, true))).steps.join() === s.g.join())))
 

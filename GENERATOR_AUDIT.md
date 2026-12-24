@@ -1188,7 +1188,7 @@ Only at N = 4 do puzzles start to repeat, so a much bigger easy tier would need 
 
 ### 14.2 The stored puzzles
 
-min / median / max. Numbers in brackets count puzzles. None of these scores has been checked on people.
+***Par on the wide board is out of date: see §15.*** min / median / max. Numbers in brackets count puzzles. None of these scores has been checked on people.
 
 | | easy | medium | hard | extreme |
 |---|---|---|---|---|
@@ -1221,3 +1221,30 @@ min / median / max. Numbers in brackets count puzzles. None of these scores has 
 | after | 469,017 bytes | 144,318 |
 
 The play-test and its 16 boards are out, 165 more puzzles are in. The routes were never in it.
+
+## 15. A free cell at the edges of the wide board (2026-12-24, branch `search-tiers`)
+
+The wide layout pushed sets against the left and right edge. A rack tile that extends such a set on
+its outer side had no cell to go to until the whole set was moved. Now every set stands one cell in from
+the edge. The puzzles are the same: same sets, same rack, same narrow board. Output of
+`npx tsx src/lib/bank.compare.ts 6f0767b`, 150 puzzles per tier:
+
+| tier | | rows with both margins | rack tiles that extend a set | of those, with room | wide par p10 / p50 / p90 | narrow par p50 |
+|---|---|---|---|---|---|---|
+| easy | before | 0 of 381 | 53 | 29 | 4 / 7 / 10 | 5 |
+| easy | after | 380 of 381 | 53 | 53 | 4 / 5 / 9 | 5 |
+| medium | before | 0 of 500 | 57 | 33 | 6 / 10 / 14 | 9 |
+| medium | after | 499 of 500 | 57 | 57 | 6 / 9 / 12 | 9 |
+| hard | before | 0 of 807 | 49 | 32 | 11 / 16 / 20 | 15 |
+| hard | after | 807 of 807 | 49 | 49 | 11 / 14 / 18 | 15 |
+| extreme | before | 0 of 1053 | 155 | 100 | 16 / 21 / 28 | 19 |
+| extreme | after | 1053 of 1053 | 155 | 155 | 15 / 20 / 25 | 19 |
+
+- Wide par, min / median / max: easy 3 / 5 / 11, medium 4 / 9 / 16, hard 10 / 14 / 23, extreme 12 / 20 / 33.
+  The board sizes of §14.2 are unchanged.
+- "Extends a set" is by the rules only: the tile makes a longer valid run, or the fourth of a group. "With
+  room" is a free cell beside a set where the whole stretch of tiles is then valid.
+- The new boards also have their rows in another order and other sets on the left, because they were drawn
+  again. So par of a single puzzle can go up: it is lower on 369 puzzles, higher on 79.
+- Two rows, both two runs of five, have room for one margin only.
+- No puzzle can be won without moving a tile that is already on the board.

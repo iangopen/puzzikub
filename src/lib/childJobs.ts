@@ -3,6 +3,17 @@
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 
+/** Makes Math.random repeatable (mulberry32). */
+export function seedRandom(seed: number): void {
+  let a = seed >>> 0
+  Math.random = () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), a | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
 export const PROCESSES = Math.min(14, Math.max(1, availableParallelism() - 4))
 
 /** Start this same script once per item of `args`, with that item as its last argument, and

@@ -2,8 +2,9 @@
  * boardLayout.ts — where the starting sets stand. Pure module, no React.
  *
  * The builders put one set on each row, which makes tall boards. `layOutWide` lays the
- * same sets out again: two on a row where that makes the board shorter, one from the left
- * edge and one from the right. generator.ts runs it for EVERY generated puzzle just before
+ * same sets out again: two on a row where that makes the board shorter, one on the left and
+ * one on the right, each one cell in from the edge so that a tile can be added on its outer
+ * side. generator.ts runs it for EVERY generated puzzle just before
  * par is calculated, so a new builder needs no layout code. The builders' own grids stay
  * as they are: their harnesses test them, and screens too narrow for a wide board
  * (`wideBoardFits` in boardScale.ts) still get them.
@@ -29,6 +30,21 @@ export function pairUp(sizes: number[], cols: number): number[][] {
     rows.push(short !== undefined && sizes[long] + 1 + sizes[short] <= cols ? [long, left.pop()!] : [long])
   }
   return rows
+}
+
+/**
+ * Free cells at the left and at the right edge of a row with these sets on it: one each if
+ * that leaves a gap between two sets. If it leaves room for one only, that goes to the side
+ * where a run can still grow, or left if both can or neither.
+ */
+function margins(sets: Tile[][]): [number, number] {
+  const spare = WIDE_COLS - sets.flat().length - (sets.length - 1)
+  if (spare !== 1) return spare > 1 ? [1, 1] : [0, 0]
+  const isRun = (s: Tile[]): boolean => s[0].c === s[1].c
+  const first = sets[0]
+  const last = sets[sets.length - 1]
+  const right = isRun(last) && last[last.length - 1].n < 13 && !(isRun(first) && first[0].n > 1)
+  return right ? [0, 1] : [1, 0]
 }
 
 function shuffle<T>(xs: T[]): T[] {
@@ -64,8 +80,11 @@ export function layOutWide(sets: Tile[][], solutions: number[][]): Grid {
 
   const grid = empty(rows, WIDE_COLS)
   shuffle(pairs).forEach((pair, r) => {
+    // Which of the two stands on the left; for a set alone, whether it does.
     const flip = Math.random() < 0.5 ? 1 : 0
-    pair.forEach((g, i) => put(grid[r], sets[g], i === flip ? 0 : WIDE_COLS - sizes[g]))
+    const row = (flip ? [...pair].reverse() : pair).map(g => sets[g])
+    const [left, right] = margins(row)
+    row.forEach((s, i) => put(grid[r], s, i === (pair.length === 1 ? flip : 0) ? left : WIDE_COLS - right - s.length))
   })
   return grid
 }

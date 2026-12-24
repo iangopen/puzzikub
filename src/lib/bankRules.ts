@@ -10,7 +10,7 @@ import { shortestRoute } from './generator'
 import type { Drop } from './mixedGoalPlanner'
 import { toEntry, type Stored } from './playtestRound2'
 import { maxShared, replay, type SearchParams } from './searchGenerator'
-import { boardSets, validateGrid } from './validator'
+import { boardSets, isOrderedRun, validateGrid } from './validator'
 import routes from './bank/routes.json'
 
 /** What makes a puzzle belong to its tier. The pairs are [least, most]. */
@@ -82,6 +82,24 @@ export const ROUTES = Object.fromEntries(Object.entries(routes as unknown as Rec
 /** The search that par comes from. It always finds the same route. Several seconds. */
 export const findRoute = (p: Puzzle): Drop[] | null => shortestRoute(p, undefined, PAR_SEARCHES)
 
+const AT_EDGE = 'a set stands against the edge of a row with room for a margin'
+/**
+ * Does some row leave out a free cell at the edge of the board that it has room for? A player
+ * needs that cell to add a tile on the outer side of a set. A row needs its tiles and one cell
+ * between two sets; what is left over goes to the edges, one cell each. If there is only one,
+ * it must not be at the side where no run can grow while the run on the other side could.
+ */
+export const needsMargin = (grid: Grid): boolean => grid.some(row => {
+  const sets = boardSets([row])
+  if (sets.length === 0) return false
+  const spare = row.filter(t => !t).length - (sets.length - 1)
+  const [left, right] = [!row[0], !row[row.length - 1]]
+  if (Number(left) + Number(right) < Math.min(2, spare)) return true
+  const [first, last] = [sets[0], sets[sets.length - 1]]
+  const grows = { left: isOrderedRun(first) && first[0].n > 1, right: isOrderedRun(last) && last[last.length - 1].n < 13 }
+  return left !== right && (left ? grows.right && !grows.left : grows.left && !grows.right)
+})
+
 /** Everything wrong with one board in one form. `route` belongs to the untransformed board. */
 export function boardProblems(plain: Puzzle, form: Form | null, route: Drop[] | null, grade: number): string[] {
   const p = form ? inForm(plain, form) : plain
@@ -101,6 +119,7 @@ export function boardProblems(plain: Puzzle, form: Form | null, route: Drop[] | 
     [validateGrid(grid), 'the starting board is not valid'],
     [partitionCount(bag, 2) === 1, 'more than one solution'],
     [boardSets(grid).length === strips, 'two starting sets touch'],
+    [!needsMargin(grid), AT_EDGE],
     [!still.win && !still.exhausted, 'can be won without moving a board tile'],
     [!!end?.won && drops?.length === p.optimalMoves && end.moves === p.optimalMoves, 'par is not reached by replay'],
     [highest(lookaheadGrade(bag).steps) === grade, 'the stored grade is wrong'],
@@ -127,12 +146,13 @@ export function problems(s: StoredPuzzle, diff: Difficulty, routes: Routes, form
   return [...new Set(out)]
 }
 
-/** The same for a puzzle of play-test round 3, which has the wide board only. */
+/** The same for a puzzle of play-test round 3, which has the wide board only. Those boards are
+ * from before sets got a margin and stay as they are, so that all round 3 results compare. */
 export function round3Problems(s: Stored): string[] {
   const { puzzle } = toEntry(s, 0, 3)
   const bag = bagOf(puzzle)
   const { steps, grade } = lookaheadGrade(bag)
-  const out = boardProblems(puzzle, null, findRoute(puzzle), s.measures.grade ?? -1)
+  const out = boardProblems(puzzle, null, findRoute(puzzle), s.measures.grade ?? -1).filter(why => why !== AT_EDGE)
   if (s.measures.gradeSteps?.join() !== steps.join()) out.push('its stored measures belong to another board')
   if (s.group === 'grade 2' ? grade !== 2 : grade < 3 || grade > 4 || stepProblems(bag, RULES.extreme).length > 0) out.push('its group does not fit its grade')
   return out

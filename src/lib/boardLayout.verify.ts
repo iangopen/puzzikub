@@ -2,8 +2,8 @@
  * boardLayout.verify.ts — run: `npx tsx src/lib/boardLayout.verify.ts [first seed]`
  * (one to two minutes, on child processes). The wide starting board, on 200 generated
  * puzzles per tier and 200 search puzzles per search tier, all from fixed seeds:
- *  - the layout moves sets and nothing else, leaves room between them, at least one
- *    empty row, and room for every solution;
+ *  - the layout moves sets and nothing else, leaves room between them and at the edges, at
+ *    least one empty row, and room for every solution;
  *  - it is at least as wide as tall and never over 12 columns;
  *  - no puzzle is won without moving a tile, and par is reached by replay;
  *  - a narrow screen still gets the builder's own board.
@@ -12,8 +12,10 @@ import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { makeTile, type Difficulty, type Grid, type Tile } from '../types'
 import { existsNoRelocationWin, obviousSpots } from './archetypes'
+import { needsMargin } from './bankRules'
 import { layOutWide, pairUp, WIDE_COLS } from './boardLayout'
 import { boardWidth, tileMetrics, wideBoardFits } from './boardScale'
+import { seedRandom as seeded } from './childJobs'
 import { partitions } from './difficultyProxy'
 import { drawPuzzle, generatePuzzle, MAX_SOLUTIONS, shortestRoute, type ForceType } from './generator'
 import { replay } from './searchGenerator'
@@ -45,15 +47,6 @@ const board = (g: Grid): string => g.map(r => r.map(t => (t ? t.id : '.')).join(
 const setKeys = (g: Grid): string => boardSets(g).map(s => s.map(t => t.id).join(' ')).sort().join('/')
 const height = (rows: number): number => { const m = tileMetrics(1); return rows * m.h + (rows - 1) * m.gap + 2 * m.pad }
 
-function seeded(seed: number): void {
-  let a = seed >>> 0 // mulberry32
-  Math.random = () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), a | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 /** What is wrong with `after` as a layout of the sets on `before`. */
 function layoutProblems(before: Grid, after: Grid, rack: Tile[]): string[] {
@@ -64,6 +57,7 @@ function layoutProblems(before: Grid, after: Grid, rack: Tile[]): string[] {
     [setKeys(before) === setKeys(after), 'other sets than the builder made'],
     [validateGrid(after), 'not a valid board'],
     [strips.length === sets.length, 'sets touch'],
+    [!needsMargin(after), 'a set at the edge of a row with room for a margin'],
     [after.some(r => r.every(t => t === null)), 'no empty row'],
     [after.every(r => r.length === after[0].length) && after[0].length <= WIDE_COLS, `more than ${WIDE_COLS} columns`],
     [boardWidth(after[0].length, 1) >= height(after.length), 'taller than wide'],
@@ -96,7 +90,7 @@ function examine(kind: number, seed: number): Finding {
     built.rack.some(t => obviousSpots(built.grid, t).length > 0 && obviousSpots(p.grid, t).length === 0)) bad.push('a trap lost its obvious spot')
   if (force === 'search' || p.archetypeId === 'chain') {
     if (p.grid[0].length !== WIDE_COLS) bad.push('not 12 columns')
-    if (p.grid.some(r => r.some(Boolean) && !r[0] && !r[WIDE_COLS - 1])) bad.push('a set away from the edges')
+    if (p.grid.some(r => r.some(Boolean) && r.findIndex(Boolean) > 1 && r.findLastIndex(Boolean) < WIDE_COLS - 2)) bad.push('sets away from the edges')
     const perRow = p.grid.map(r => boardSets([r]).length).filter(Boolean)
     if (perRow.some(n => n > 2) || perRow.filter(n => n === 1).length > 1) bad.push('not two sets per row')
   }
@@ -127,11 +121,37 @@ if (WORKER) {
   ]
   for (const [name, sizes, cols, want] of PAIRS) check(`${name}: ${sizes.join(' ')} in ${cols}: expected ${want}, got ${pairs(sizes, cols)}`, pairs(sizes, cols) === want)
 
-  console.log('\n=== 2. which screens get it ===')
+  console.log('\n=== 2. margins, by hand: free cells left and right of the row ===')
+  {
+    const run = (from: number, to: number, c: Tile['c']): Tile[] => Array.from({ length: to - from + 1 }, (_, i) => makeTile(from + i, c))
+    const group = (n: number, size: number): Tile[] => (['r', 'b', 'a', 'k'] as const).slice(0, size).map(c => makeTile(n, c))
+    // Which set stands on the left is drawn at random, so all that is listed must turn up.
+    const MARGINS: [string, Tile[], Tile[], string][] = [
+      ['room for both', run(3, 6, 'r'), run(4, 7, 'b'), '1+1'],
+      ['one margin, both runs can grow', run(3, 7, 'r'), run(4, 8, 'b'), '1+0'],
+      ['one margin, only one run can grow both ways', run(1, 5, 'r'), run(3, 7, 'b'), '0+1 1+0'],
+      ['one margin, only the run can grow', run(4, 9, 'r'), group(9, 4), '0+1 1+0'],
+      ['no room', run(3, 8, 'r'), run(4, 8, 'b'), '0+0'],
+      ['one set of ten', run(2, 11, 'r'), [], '1+1'],
+      ['one set of eleven, 1 to 11', run(1, 11, 'r'), [], '0+1'],
+      ['one set of eleven, 3 to 13', run(3, 13, 'r'), [], '1+0'],
+    ]
+    for (const [name, a, b, want] of MARGINS) {
+      const got = new Set<string>()
+      for (let seed = 1; seed <= 40; seed++) {
+        seeded(seed)
+        const row = layOutWide([a, b].filter(s => s.length), [[3]]).find(r => r.some(t => t?.id === a[0].id))!
+        got.add(`${row.findIndex(Boolean)}+${row.length - 1 - row.findLastIndex(Boolean)}`)
+      }
+      check(`${name}: expected ${want}, got ${[...got].sort().join(' ')}`, [...got].sort().join(' ') === want)
+    }
+  }
+
+  console.log('\n=== 3. which screens get it ===')
   check('a 390 px phone does not, a 768 px tablet and a desktop do', !wideBoardFits(390) && wideBoardFits(768) && wideBoardFits(1280))
   check('the line is where 12 columns at 75% stop fitting', wideBoardFits(boardWidth(WIDE_COLS, 0.75) + 40) && !wideBoardFits(boardWidth(WIDE_COLS, 0.75) + 39))
 
-  console.log('\n=== 3. the checks themselves catch a bad layout ===')
+  console.log('\n=== 4. the checks themselves catch a bad layout ===')
   {
     const run = (n: number, c: Tile['c']): Tile[] => [0, 1, 2].map(i => makeTile(n + i, c))
     const sets = [run(1, 'r'), run(4, 'b'), run(7, 'a'), run(10, 'k')]
@@ -141,12 +161,13 @@ if (WORKER) {
     check('a good one passes', layoutProblems(from, good, []).length === 0, layoutProblems(from, good, []).join())
     const caught = (g: Grid, why: string): boolean => layoutProblems(from, g, []).includes(why)
     check('sets that touch', caught([[...sets[0], ...sets[1], ...e], [...sets[2], ...sets[3], ...e], [...e, ...e]], 'sets touch'))
+    check('a set against the edge', caught(good.map((r, i) => (i ? r : [...r.slice(1), null])), 'a set at the edge of a row with room for a margin'))
     check('no empty row', caught(good.filter(r => r.some(Boolean)), 'no empty row'))
     check('a set that went missing', caught(good.map((r, i) => (i ? r : r.map(() => null))), 'other sets than the builder made'))
     check('a tall board', caught([...sets.map(s => [...s, null]), [null, null, null, null]], 'taller than wide'))
   }
 
-  console.log(`\n=== 4. ${N} puzzles of each kind ===`)
+  console.log(`\n=== 5. ${N} puzzles of each kind ===`)
   const n = Math.max(1, Math.min(16, availableParallelism() - 2))
   const parts = await Promise.all(Array.from({ length: n }, (_, i) => new Promise<Finding[]>((resolve, reject) => {
     const c = spawn(process.execPath, [...process.execArgv, process.argv[1], String(FIRST_SEED), `${i}/${n}`], { stdio: ['ignore', 'pipe', 'inherit'] })

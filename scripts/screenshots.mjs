@@ -6,8 +6,10 @@
  *   phone.png    easy puzzle, 390x844 phone viewport (touch emulation)
  *   neon.png     extreme puzzle, 1280x1000, Neon preset (animated DarkVeil background)
  *   easy-desktop, medium-desktop, easy-phone, medium-phone.png   the two smaller tiers
+ *   extreme-desktop.png   1280x1000, default theme
  *
- * They show stored puzzles of normal play (bank.ts), a random one each time.
+ * They show stored puzzles of normal play (bank.ts), a random one each time. File names as
+ * arguments make only those: `node scripts/screenshots.mjs desktop.png neon.png`.
  */
 import { writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { launch, sleep } from './lib/cdp.mjs'
@@ -25,7 +27,9 @@ async function shot(page, file) {
 const srv = await startServer()
 const page = await launch()
 try {
+  const wanted = file => process.argv.length < 3 || process.argv.includes(file)
   const take = async (diff, file) => {
+    if (!wanted(file)) return
     await openPlay(page, srv.url, { diff })
     await sleep(500)
     await shot(page, file)
@@ -42,12 +46,15 @@ try {
   await take('medium', 'medium-phone.png')
 
   await page.setViewport({ width: 1280, height: 1000 })
-  await openPlay(page, srv.url, {
-    diff: 'extreme',
-    extraStorage: { puzzikub_background: 'neon-veil', puzzikub_tile_style: 'neon-outline' },
-  })
-  await sleep(1500) // let the WebGL veil animate a little
-  await shot(page, 'neon.png')
+  await take('extreme', 'extreme-desktop.png')
+  if (wanted('neon.png')) {
+    await openPlay(page, srv.url, {
+      diff: 'extreme',
+      extraStorage: { puzzikub_background: 'neon-veil', puzzikub_tile_style: 'neon-outline' },
+    })
+    await sleep(1500) // let the WebGL veil animate a little
+    await shot(page, 'neon.png')
+  }
 } finally {
   await page.close()
   await srv.close()

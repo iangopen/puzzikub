@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-24 — on branch `search-tiers` (off `deep-puzzles`; pull request into main open, NOT merged, NOT deployed): all four tiers are served from 600 stored search puzzles, and the play-test is no longer in the production build. The live site has none of this.*
+*Last updated: 2026-12-24 — on branch `search-tiers` (off `deep-puzzles`; pull request into main open, NOT merged, NOT deployed): all four tiers are served from 600 stored search puzzles, sets on the wide board stand one cell in from the edge, and the play-test is no longer in the production build. The live site has none of this.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -820,7 +820,10 @@ src/lib/generator.ts      routes generatePuzzle(diff) to archetype builder(s). L
 src/lib/bank.ts           what players get: nextPuzzle(diff, wide), the 48 forms, puzzles seen
 src/lib/bank/*.json       the stored puzzles; routes.json = the answers, never import it in the app
 src/lib/bankRules.ts      what a stored puzzle must pass (build and harness only, not the app)
-src/lib/bank.build.ts     makes the bank; childJobs.ts runs scripts on several processes
+src/lib/bank.build.ts     makes the bank, or lays its wide boards out again (`relay`); childJobs.ts
+                          runs scripts on several processes
+src/lib/bank.compare.ts   `npx tsx src/lib/bank.compare.ts <commit>`: what a new layout changed in the
+                          bank, and proof that nothing else did (seconds)
 src/lib/difficultyProxy.ts   non-par difficulty proxies (solution count, technique
                              ladder, ...) + partitionCount, used by the
                              runs-to-groups uniqueness gate
@@ -842,10 +845,10 @@ src/lib/playtestRound2.ts    round 2: groups, order, and the checks a stored puz
                              drawn by `npx tsx src/lib/playtestRound2.build.ts --replace`
 src/lib/playtestRound3.ts    round 3, the same way: playtestRound3.json (SPOILERS), playtestRound3.build.ts
 ```
-**Touching sets and the wide board in a browser — `node scripts/verify-board.mjs`** (13 checks by
-mouse, 13 by touch at 390px; part of `npm run verify`; `SHOTS=1` saves screenshots).
-**Stored puzzles in a browser — `node scripts/verify-bank.mjs`** (27 checks: every tier won in par by
-mouse and touch, New 20 times per tier without a repeat, its time with a slow CPU, the Library's
+**Touching sets and the wide board in a browser — `node scripts/verify-board.mjs`** (16 checks by
+mouse, 16 by touch; part of `npm run verify`; `SHOTS=1` saves screenshots).
+**Stored puzzles in a browser — `node scripts/verify-bank.mjs`** (35 checks: every tier won in par by
+mouse, by touch on a tablet (wide board) and by touch on a phone, New 20 times per tier without a repeat, its time with a slow CPU, the Library's
 Generate buttons; part of `npm run verify`).
 **What the production build contains — `node scripts/verify-bundle.mjs`** (8 checks on dist/: all
 stored puzzles in it, no routes, no play-test and none of its boards; part of `npm run verify`).
@@ -893,7 +896,7 @@ src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proo
 src/lib/touchingSets.verify.ts       42   (splitStrip vs brute force on all 16.7 million strips of up
                                           to 6 tiles and 400,000 longer ones; existsNoRelocationWin
                                           vs brute force on 3,000 boards; ~15 s, child processes)
-src/lib/boardLayout.verify.ts        24   (the wide board on 1,200 puzzles, and its table; 1-2 min,
+src/lib/boardLayout.verify.ts        33   (the wide board on 1,200 puzzles, and its table; 1-2 min,
                                           child processes. Arg = another first seed)
 src/lib/runOrder.verify.ts           16   (a run must read ascending on the board)
 src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier from fixed
@@ -902,7 +905,7 @@ src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier 
                                           Arg = another first seed)
 src/lib/lookahead.verify.ts          13   (lookaheadGrade vs a literal version, step by step, and vs the
                                           only solution, on 300 puzzles; ~7 s)
-src/lib/bank.verify.ts               56   (EVERY stored puzzle, both boards, as stored and in 5 forms;
+src/lib/bank.verify.ts               62   (EVERY stored puzzle, both boards, as stored and in 5 forms;
                                           one broken puzzle per rule; serving. ~2 min)
 src/lib/playtest.verify.ts            85   (all rounds, backups; the ten and the six stored puzzles; 4/4/4 split, save and restore, hidden time,
                                           export, localFlipRows on hand-made puzzles)
@@ -921,6 +924,33 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-24 — a free cell at the edges of the wide board (branch `search-tiers`): pull request open, NOT merged, NOT deployed
+Table: **`GENERATOR_AUDIT.md` §15**.
+
+`layOutWide` used to push sets against the left and right edge, so a rack tile that extends a
+set there had nowhere to go without moving the whole set first. Now every set stands one cell in,
+if the row has room for that and a gap between its two sets. With room for one margin only, it goes
+to the side where a run can still grow. Still 12 columns: 13 are wider than the page.
+
+**Verified on all 600 stored puzzles:**
+- Every rack tile that extends a set has room to do it: 314 of 314, before 194.
+- Median wide par: easy 7 → 5, medium 10 → 9, hard 16 → 14, extreme 21 → 20. Narrow: 5, 9, 15, 19.
+- Mirroring keeps the margins: all 48 forms of all 1,200 boards have them and reach par by replay.
+- Sets, racks, narrow boards, narrow par, grades, order and stamp are the same as before; rounds 2 and 3
+  of the play-test are byte for byte the same.
+
+**Lay the wide boards out again after a change to `layOutWide`:** `npx tsx src/lib/bank.build.ts relay`
+(six minutes, no search, the same result every time), then `bank.compare.ts <commit>` and `bank.verify.ts`.
+
+**Do not break:**
+- `needsMargin` in bankRules.ts refuses a board that leaves out a margin. `round3Problems` ignores that one
+  rule on purpose: round 3 keeps its old boards so that all its results compare.
+
+**Open:**
+- 2 of 2,741 rows (two runs of five) have room for one margin only.
+- Rounds 2 and 3 of the play-test still have sets against the edge, so their par and moves are not
+  comparable with normal play. Round 1 draws its puzzles live and has the new layout.
+
 ### 2026-12-24 — easy and medium from the search too (branch `search-tiers`, off `deep-puzzles` 80f9fd3): pull request open, NOT merged, NOT deployed
 Tables: **`GENERATOR_AUDIT.md` §14**.
 
@@ -951,9 +981,7 @@ minutes), then `npx tsx src/lib/bank.verify.ts`. If round 3 is to change too, bu
 
 **Open:**
 - No person has played the new easy and medium puzzles. The tiers are set by proxies.
-- Easy is much shorter than before: median par 7 (wide) and 5 (narrow), some 3.
-- On the wide board, sets on the right stand against the edge, so adding a higher number means
-  moving the whole set. That is why par is often higher than on the narrow board.
+- Easy is much shorter than before: median par 5 on both boards. 14 of 150 have par 3 on the wide board.
 - ?forceArchetype= still works on the live site, as it always has, so the template code is still in
   the build. No screen links to it.
 
@@ -996,8 +1024,8 @@ there is no room for a backup, nothing is erased.
 Table (size, par and timing before and after): **`GENERATOR_AUDIT.md` §12**.
 
 **The rule:** sets in a row may touch (`splitStrip`, see Validator above). **The board:**
-12 columns, two sets per row, one from each edge, the longest with the shortest, at least one
-empty row and room for every solution. Where pairing saves no row (all runs-to-groups boards
+12 columns, two sets per row, one on each side (one cell in from the edge since 2026-12-24), the
+longest with the shortest, at least one empty row and room for every solution. Where pairing saves no row (all runs-to-groups boards
 and their traps) one set stays on each row, with a free cell on both sides so that a tempting
 rack tile still has its spot, and the empty rows are gone.
 
@@ -1017,8 +1045,7 @@ rack tile still has its spot, and the empty rows are gone.
 **Open:**
 - Par fell on many template puzzles: median easy runs-to-groups 11 → 8, medium 14 → 10, chain
   9 → 7. Whether they are also easier to play has not been tested. Difficulty was out of scope.
-- In search puzzles fewer rack tiles can be laid straight onto a set (201 → 121 in 400 puzzles),
-  because a set against the edge has no free cell on that side.
+- *(Fixed 2026-12-24: sets against the edge had no free cell on that side for a rack tile.)*
 - Three of the ten stored round 2 puzzles (5, 6 and 10) now have a route one move shorter than
   their stored par. The numbers were left alone so that all round 2 results use one par.
 - Par of LIVE puzzles can be one too high: 3 of 100 medium puzzles, all cut-point. The bank had

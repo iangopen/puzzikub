@@ -1,6 +1,7 @@
 /**
  * `node scripts/verify-bank.mjs` — the stored puzzles (src/lib/bank.ts) in a real browser.
- *  - one puzzle of every tier won in par with the mouse, and one by touch on a phone;
+ *  - one puzzle of every tier won in par with the mouse, one by touch on a tablet (the wide
+ *    board too) and one by touch on a phone;
  *  - New 20 times on every tier without a repeat, nor after a refresh;
  *  - how long New takes with the CPU slowed 4x (p50 / p95 of 40);
  *  - New still works when the browser refuses to store anything;
@@ -36,10 +37,10 @@ async function win(diff, device) {
   if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/bank-${diff}-${device}.png`, Buffer.from((await page.session.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
   const par = Number((await readState(page)).par)
   const drops = await planRoute(page)
-  const missed = await playDrops(page, drops, device === 'phone')
+  const missed = await playDrops(page, drops, device !== 'desktop')
   await sleep(300)
   const end = await readState(page)
-  ck.ok(`${diff} won in par by ${device === 'phone' ? 'touch' : 'mouse'}`, drops.length === par && end.moves === par && end.rackCount === 0 && await page.eval(() => /cleared ✓ perfect!/.test(document.body.innerText)),
+  ck.ok(`${diff} won in par by ${device === 'desktop' ? 'mouse' : 'touch'}`, drops.length === par && end.moves === par && end.rackCount === 0 && await page.eval(() => /cleared ✓ perfect!/.test(document.body.innerText)),
     `par ${par}, moves ${end.moves}, ${end.rows}x${end.cols}${missed.length ? `, missed ${missed.join(' ')}` : ''}`)
 }
 
@@ -120,6 +121,15 @@ try {
       const p = JSON.parse(localStorage.getItem('puzzikub_library')).at(-1)
       return p.diff === diff && p.generated && BANK[diff].puzzles.some(s => { const q = toPuzzle(s, diff, true); return shapeSig(q.grid, q.rack) === shapeSig(p.grid, p.rack) && q.optimalMoves === p.optimalMoves })
     }, diff))
+  }
+
+  ck.section('tablet, 820 px')
+  await page.setViewport({ width: 820, height: 1180, mobile: true, touch: true, dpr: 2 })
+  for (const diff of TIERS) {
+    await openPlay(page, srv.url, { diff, scale: 0.75 })
+    await sleep(700)
+    ck.ok(`${diff}: the wide board`, (await readState(page)).cols === 12)
+    await win(diff, 'tablet')
   }
 
   ck.section('phone, 390 px')

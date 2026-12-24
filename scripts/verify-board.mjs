@@ -4,6 +4,8 @@
  *  - a generated puzzle whose solution leaves sets touching is played to a win in par;
  *  - a tile pulled out of two touching sets marks its own set and itself, and nothing in
  *    the other set (a hand-made puzzle, so the expected marks are written down here);
+ *  - on an easy stored puzzle, a rack tile dropped on the outer side of a set, at the edge of
+ *    the wide board, becomes part of that set (the touch browser is a tablet for this);
  *  - Undo goes back to the start, one move at a time (it does not take moves off the counter);
  *  - a desktop gets the wide board, a phone one set per row, and resizing the window
  *    changes neither the board nor par.
@@ -17,6 +19,7 @@ import { Checks, startServer, openPlay, clickButton, readState, cellAt, planRout
 const OUT = 'docs/screenshots'
 const DESKTOP = { width: 1280, height: 860 }
 const PHONE = { width: 390, height: 844, mobile: true, touch: true, dpr: 2 }
+const TABLET = { width: 820, height: 1180, mobile: true, touch: true, dpr: 2 }
 
 /** Board and rack as "3r 4r . 7b", read from the page. */
 const table = page => page.eval(() => {
@@ -120,6 +123,40 @@ async function run(device, view, srv) {
     await clickButton(page, 'Undo')
     await clickButton(page, 'Undo')
     ck.ok('Undo goes back to the start', JSON.stringify(await table(page)) === JSON.stringify(start) && !(await won(page)))
+
+    ck.section('a rack tile on the outer side of a set, easy stored puzzle')
+    {
+      if (touch) await page.setViewport(TABLET)
+      const pick = await page.eval(async () => {
+        const { BANK, toPuzzle } = await import('/puzzikub/src/lib/bank.ts')
+        const { obviousSpots } = await import('/puzzikub/src/lib/archetypes.ts')
+        for (const s of BANK.easy.puzzles) {
+          const p = toPuzzle(s, 'easy', true)
+          for (const t of p.rack) for (const [r, c] of obviousSpots(p.grid, t)) {
+            if (c !== 0 && c !== p.grid[0].length - 1) continue
+            const set = []
+            for (let i = c + (c ? -1 : 1); p.grid[r][i]; i += c ? -1 : 1) set.push(p.grid[r][i])
+            const face = x => `${x.n}${x.c}`
+            return { p, id: t.id, tile: face(t), set: set.map(face), r, c, other: p.rack.find(x => x.id !== t.id), empty: p.grid.findIndex(row => row.every(x => !x)) }
+          }
+        }
+        return null
+      })
+      await playSaved(page, pick.p)
+      const before = await table(page)
+      await drop(pick.id, pick.r, pick.c)
+      const glows = await page.eval(at => !!document.querySelector(`[data-cell="${at}"] [class*="tile-lockin"]`), `${pick.r},${pick.c}`)
+      const s = await readState(page)
+      const line = (await table(page)).rows[pick.r]
+      ck.ok(`${pick.tile} lands at the edge beside ${pick.set.join(' ')} and lights up as part of a set`, glows && s.moves === 1 && s.rackCount === 1 && cellAt(s, pick.r, pick.c).occupied, `column ${pick.c + 1}: ${line}`)
+      // With the rack empty the game marks every tile in no set: only the other one is.
+      await drop(pick.other.id, pick.empty, 5)
+      ck.ok('with the other rack tile left alone in the empty row, only that one is marked', (await marked(page)) === `${pick.other.n}${pick.other.c}`, `marked ${await marked(page)}`)
+      await clickButton(page, 'Undo')
+      await clickButton(page, 'Undo')
+      ck.ok('Undo goes back to the start', JSON.stringify(await table(page)) === JSON.stringify(before))
+      if (touch) await page.setViewport(view)
+    }
 
     ck.section('which board')
     for (const [what, query, diff] of [['search-hard', '?forceArchetype=search', 'hard'], ['search-extreme', '?forceArchetype=search', 'extreme'], ['chain', '?forceArchetype=chain', 'medium']]) {

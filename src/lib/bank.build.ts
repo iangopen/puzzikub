@@ -7,21 +7,27 @@
  * search is plenty for `0.5 easy medium`, which is then ready in about four minutes.
  * Prints sizes and grades only, never a board. Run bank.verify.ts afterwards.
  *
+ * `npx tsx src/lib/bank.build.ts relay [tiers]` lays the wide boards of the stored puzzles out
+ * again, for when layOutWide has changed (six minutes; easy and medium alone, one). It replaces the wide board, its par and its
+ * route. Sets, rack, narrow board and par, grade and stamp stay, so browsers keep what they have
+ * seen. It gives the same boards every time. bank.compare.ts shows what changed.
+ *
  *   1. Draw goals for the given time and keep those whose lookahead steps fit the tier.
  *      The board search comes before the other 47 forms, which take longer than it does.
  *   2. One puzzle per shape and per starting board. Easy and medium take turns between their
  *      sizes and grades, extreme takes grade 4 first; otherwise the order is random.
  *   3. Lay out both boards, find both pars, and refuse whatever bankRules.ts refuses.
  *
- * Children: "search <seconds> <tiers>" does step 1, a file name step 3 for the puzzles in it.
+ * Children: "search <seconds> <tiers>" does step 1, a file name step 3 for the puzzles in it,
+ * "relay <i>/<n> <tiers>" lays out every n-th stored puzzle.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Difficulty } from '../types'
-import { FORMS, gridText, rackText, toPuzzle, type StoredPuzzle } from './bank'
-import { bagOf, COUNT, findRoute, pack, problems, ROUTES, RULES, searchParams, stepProblems, type Routes } from './bankRules'
-import { children, PROCESSES } from './childJobs'
+import { BANK, FORMS, gridText, rackText, toPuzzle, type StoredPuzzle } from './bank'
+import { bagOf, boardProblems, COUNT, findRoute, highest, pack, problems, ROUTES, RULES, searchParams, stepProblems, type Routes } from './bankRules'
+import { children, PROCESSES, seedRandom } from './childJobs'
 import { carefulPlayerCost, lookaheadGrade, shapeSig } from './difficultyProxy'
 import { onWideBoard } from './generator'
 import { round3Shapes } from './playtestRound3'
@@ -76,9 +82,48 @@ function complete(d: Draft): Complete | string[] {
   return bad.length ? bad : { s, routes }
 }
 
+/** One stored puzzle with a new wide board, in a child. */
+interface Relaid { diff: Difficulty; k: number; s: StoredPuzzle; route: Routes[0]; bad: string[] }
+function relay(part: string, tiers: Difficulty[]): Relaid[] {
+  const [i, n] = part.split('/').map(Number)
+  return tiers.flatMap(diff => BANK[diff].puzzles.map((s, k) => ({ diff, s, k }))).filter((_, j) => j % n === i).map(({ diff, s, k }) => {
+    seedRandom(k + 1)
+    const laid = onWideBoard(toPuzzle(s, diff, false), 1) // for the layout; par comes from the long search below
+    if (!laid) return { diff, k, s, route: [], bad: ['no wide layout'] }
+    const w = gridText(laid.grid)
+    const route = findRoute(toPuzzle({ ...s, w }, diff, true)) ?? []
+    const next: StoredPuzzle = { ...s, w, p: [route.length, s.p[1]] }
+    return { diff, k, s: next, route, bad: boardProblems(toPuzzle(next, diff, true), null, route, highest(s.g)) }
+  })
+}
+
+const writeBank = (diff: Difficulty, stamp: string, puzzles: StoredPuzzle[]): void =>
+  writeFileSync(new URL(`./bank/${diff}.json`, import.meta.url), `{"stamp":"${stamp}","puzzles":[\n${puzzles.map(s => JSON.stringify(s)).join(',\n')}\n]}\n`)
+const writeRoutes = (routes: Partial<Record<Difficulty, unknown[]>>): void =>
+  writeFileSync(new URL('./bank/routes.json', import.meta.url), `{\n${Object.entries(routes).map(([d, rs]) => `"${d}":[\n${rs.map(r => JSON.stringify(r)).join(',\n')}\n]`).join(',\n')}\n}\n`)
+const packedRoutes = (): Partial<Record<Difficulty, unknown[]>> => Object.fromEntries(Object.entries(ROUTES).map(([d, rs]) => [d, rs.map(r => r.map(pack))]))
+
 const arg = process.argv[2] ?? '8'
 if (arg.startsWith('search ')) console.log(JSON.stringify(search(Number(arg.split(' ')[1]), arg.split(' ')[2].split(',') as Difficulty[])))
-else if (arg.endsWith('.json')) console.log(JSON.stringify((JSON.parse(readFileSync(arg, 'utf8')) as Draft[]).map(complete)))
+else if (arg.startsWith('relay ')) console.log(JSON.stringify(relay(arg.split(' ')[1], arg.split(' ')[2].split(',') as Difficulty[])))
+else if (arg === 'relay') {
+  const t0 = Date.now()
+  const named = process.argv.slice(3) as Difficulty[]
+  const tiers = (Object.keys(RULES) as Difficulty[]).filter(d => named.length === 0 || named.includes(d))
+  const all = (await children<Relaid[]>(Array.from({ length: PROCESSES }, (_, i) => `relay ${i}/${PROCESSES} ${tiers.join()}`))).flat()
+  const bad = all.filter(r => r.bad.length)
+  // Every puzzle or none: leaving one out would change the bank.
+  if (bad.length) throw new Error(`nothing written: ${bad.map(r => `${r.diff} ${r.k}: ${r.bad.join(', ')}`).join('; ')}`)
+  const routes = packedRoutes()
+  for (const diff of tiers) {
+    const of = all.filter(r => r.diff === diff).sort((a, b) => a.k - b.k)
+    writeBank(diff, BANK[diff].stamp, of.map(r => r.s))
+    routes[diff] = of.map(r => [r.route, ROUTES[diff][r.k][1]].map(pack))
+    console.log(`${diff}: ${of.length} wide boards laid out again`)
+  }
+  writeRoutes(routes)
+  console.log(`${Math.round((Date.now() - t0) / 1000)} s`)
+} else if (arg.endsWith('.json')) console.log(JSON.stringify((JSON.parse(readFileSync(arg, 'utf8')) as Draft[]).map(complete)))
 else {
   const t0 = Date.now()
   const since = (): string => `${((Date.now() - t0) / 60_000).toFixed(1)} min`
@@ -87,7 +132,7 @@ else {
   const pool = (await children<Draft[]>(Array.from({ length: PROCESSES }, () => `search ${Number(arg) * 60} ${tiers.join()}`))).flat()
   console.log(`${since()}: ${pool.length} candidates`)
   const stamp = new Date().toISOString()
-  const routes: Partial<Record<Difficulty, unknown>> = Object.fromEntries(Object.entries(ROUTES).map(([d, rs]) => [d, rs.map(r => r.map(pack))]))
+  const routes = packedRoutes()
   const dir = mkdtempSync(join(tmpdir(), 'bank-'))
   for (const diff of tiers) {
     const shapes = new Set(round3Shapes()) // puzzles of the play-test stay out of normal play
@@ -113,10 +158,10 @@ else {
         else if (kept.length < COUNT) kept.push(s)
       }
     }
-    writeFileSync(new URL(`./bank/${diff}.json`, import.meta.url), `{"stamp":"${stamp}","puzzles":[\n${kept.map(k => JSON.stringify(k.s)).join(',\n')}\n]}\n`)
+    writeBank(diff, stamp, kept.map(k => k.s))
     routes[diff] = kept.map(k => k.routes.map(pack))
     console.log(`${since()}: ${diff} has ${kept.length} of ${COUNT} puzzles; refused: ${JSON.stringify(refused)}`)
   }
-  writeFileSync(new URL('./bank/routes.json', import.meta.url), `{\n${Object.entries(routes).map(([d, rs]) => `"${d}":[\n${(rs as unknown[]).map(r => JSON.stringify(r)).join(',\n')}\n]`).join(',\n')}\n}\n`)
+  writeRoutes(routes)
   rmSync(dir, { recursive: true })
 }
