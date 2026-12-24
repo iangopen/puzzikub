@@ -6,6 +6,7 @@
  * the "moves: N par: P rack: K" status line, computed styles). Nothing in
  * src/ exposes test hooks, and none should be added for these scripts.
  */
+import { rmSync } from 'node:fs'
 import { createServer } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
@@ -13,17 +14,24 @@ import { sleep } from './cdp.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
-/** Start the real Vite dev server (base '/puzzikub/') on a free port. */
+/**
+ * Start the real Vite dev server (base '/puzzikub/') on a free port, with a dependency cache
+ * of its own. Sharing node_modules/.vite broke the first run in a fresh checkout: verify-all
+ * starts five rigs at once, each filled the empty cache, and one page load failed (EPERM on
+ * renaming .vite/deps_temp_*). It also keeps the rigs off the cache of a running `npm run dev`.
+ */
 export async function startServer() {
+  const cacheDir = resolve(ROOT, `node_modules/.vite-rig-${process.pid}`)
   const server = await createServer({
     root: ROOT,
     configFile: resolve(ROOT, 'vite.config.ts'),
+    cacheDir,
     logLevel: 'error',
     server: { port: 5199, strictPort: false, host: '127.0.0.1' },
   })
   await server.listen()
   const url = server.resolvedUrls.local[0] // e.g. http://127.0.0.1:5199/puzzikub/
-  return { url, close: () => server.close() }
+  return { url, close: async () => { await server.close(); rmSync(cacheDir, { recursive: true, force: true }) } }
 }
 
 // ---------------------------------------------------------------- checks ---
@@ -67,6 +75,9 @@ export class Checks {
  * and NO board renders until the right pill is clicked.
  */
 export async function openPlay(page, baseUrl, { scale, query = '', diff, extraStorage = {} } = {}) {
+  // RIG_QUERY=?forceArchetype=chain RIG_DIFF=medium reruns a rig on one archetype.
+  query ||= process.env.RIG_QUERY || ''
+  diff ??= process.env.RIG_DIFF
   await page.navigate(baseUrl + query)
   // ***Wait for the app to MOUNT before seeding storage.*** React commits and
   // runs mount effects AFTER the load event, and App's mount effect writes the
@@ -89,6 +100,10 @@ export async function openPlay(page, baseUrl, { scale, query = '', diff, extraSt
     await clickButton(page, diff)
   }
   await waitForBoard(page)
+  // NO redraw-until-the-rack-is-visible loop here, deliberately. One existed for
+  // a session and hid a real bug (chain's 10-row board pushed the rack off a
+  // phone screen). The rack is now sticky (PlayScreen.tsx), and
+  // `RIG_QUERY='?forceArchetype=chain' RIG_DIFF=medium` runs any rig on that worst case.
   await page.takeRecord()
 }
 
@@ -149,6 +164,7 @@ export async function readState(page) {
       rows: cells.length ? Math.max(...cells.map(c => c.r)) + 1 : 0,
       cols: cells.length ? Math.max(...cells.map(c => c.c)) + 1 : 0,
       rackBox: rackEl ? box(rackEl) : null,
+      viewportH: window.innerHeight,
       preview: preview ? { ...box(preview), sig: sigOf(preview.firstElementChild) } : null,
       bodyUserSelect: document.body.style.userSelect,
       bodyCursor: document.body.style.cursor,
@@ -180,18 +196,67 @@ export function uniqueRackTiles(s) {
   return s.rack.map((t, i) => ({ ...t, i })).filter(t => n.get(t.sig) === 1)
 }
 
-/** Empty cells that are fully inside the visible scroller viewport. */
-export function visibleEmptyCells(s) {
+/**
+ * A cell a player can actually see and touch: fully inside the scroller's
+ * horizontal viewport, inside the window vertically, and NOT under the rack.
+ * The rack is sticky at the bottom of the viewport (PlayScreen.tsx), so on a
+ * tall board it covers the lowest rows until the page is scrolled.
+ */
+function onScreen(s, c) {
   const sc = s.scroller
-  return s.cells.filter(c => !c.occupied && (!sc || (c.left >= sc.left - 0.5 && c.right <= sc.right + 0.5)))
+  if (sc && !(c.left >= sc.left - 0.5 && c.right <= sc.right + 0.5)) return false
+  if (c.top < -0.5 || c.bottom > s.viewportH + 0.5) return false
+  // The rack wrapper (label + rack + padding) starts ~25px above the rack box.
+  if (s.rackBox && c.bottom > s.rackBox.top - 25) return false
+  return true
+}
+
+/** Empty cells a player can see and touch (see onScreen). */
+export function visibleEmptyCells(s) {
+  return s.cells.filter(c => !c.occupied && onScreen(s, c))
 }
 
 export function visibleCells(s, pred = () => true) {
-  const sc = s.scroller
-  return s.cells.filter(c => pred(c) && (!sc || (c.left >= sc.left - 0.5 && c.right <= sc.right + 0.5)))
+  return s.cells.filter(c => pred(c) && onScreen(s, c))
 }
 
 export const grid2str = s => s.cells.map(c => c.sig ?? '.').join(',')
 
 /** How many copies of a tile signature sit on the BOARD (m=2 duplicates share one). */
 export const boardCount = (s, sig) => s.cells.filter(c => c.sig === sig).length
+
+export const rackPoint = (page, id) => page.eval(id => {
+  const r = document.querySelector(`[data-rack] [data-tile-id="${id}"]`).getBoundingClientRect()
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+}, id)
+
+/** The route behind par for the board on screen, from the app's own modules: a stored puzzle's
+ * own route (bank.ts), or else the generator's. */
+export const planRoute = page => page.eval(async () => {
+  const { shortestRoute } = await import('/puzzikub/src/lib/generator.ts')
+  const { bankRoute } = await import('/puzzikub/src/lib/bankRules.ts')
+  const { makeTile } = await import('/puzzikub/src/types.ts')
+  const tile = id => { const [n, c, k] = id.split('_'); return makeTile(+n, c, +k) }
+  const grid = []
+  for (const el of document.querySelectorAll('[data-cell]')) {
+    const [r, c] = el.dataset.cell.split(',').map(Number)
+    ;(grid[r] ??= [])[c] = el.dataset.tileId ? tile(el.dataset.tileId) : null
+  }
+  const rack = [...document.querySelectorAll('[data-rack] [data-tile-id]')].map(e => tile(e.dataset.tileId))
+  return bankRoute(grid, rack) ?? shortestRoute({ grid, rack })
+})
+
+/** Play a route with real input, without scrolling. Returns the drops that did not count as one move. */
+export async function playDrops(page, drops, touch) {
+  const missed = []
+  for (const d of drops) {
+    const s = await readState(page)
+    const from = d.from === 'rack' ? await rackPoint(page, d.key) : cellAt(s, d.r, d.c)
+    const to = cellAt(s, d.tr, d.tc)
+    await (touch ? page.touchDrag({ x: from.x, y: from.y }, { x: to.x, y: to.y }) : page.mouseDrag({ x: from.x, y: from.y }, { x: to.x, y: to.y }))
+    await sleep(60)
+    const t = await readState(page)
+    if (t.moves !== s.moves + 1) missed.push(`${d.from === 'rack' ? 'rack' : `${d.r},${d.c}`}->${d.tr},${d.tc} (cell ends ${Math.round(to.bottom)}, rack starts ${Math.round(s.rackBox.top)})`)
+  }
+  return missed
+}

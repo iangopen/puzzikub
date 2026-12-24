@@ -38,7 +38,7 @@ import {
   formsValidSetAlone, existsNoRelocationWin, obviousSpots,
 } from './archetypes'
 import { mixedLayoutMoves, bindMinCostGoal, MAX_ENUMERATED_DUPLICATES, type WindowSpec } from './mixedGoalPlanner'
-import { generatePuzzle } from './generator'
+import { drawPuzzle } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log(`  FAIL  ${label}`) } }
@@ -461,7 +461,7 @@ console.log('\n8. generatePuzzle integration (own band, hidden tag, other tiers 
   let cut = 0, valid = 0
   const others = new Map<string, number>()
   for (let i = 0; i < M; i++) {
-    const p = generatePuzzle('medium')
+    const p = drawPuzzle('medium')
     if (!p) continue
     if (p.archetypeId === 'cut-point') {
       cut++
@@ -475,7 +475,7 @@ console.log('\n8. generatePuzzle integration (own band, hidden tag, other tiers 
   // and never at the other tiers
   let leaked = 0
   for (const d of ['easy', 'hard', 'extreme'] as const)
-    for (let i = 0; i < 60; i++) if (generatePuzzle(d)?.archetypeId === 'cut-point') leaked++
+    for (let i = 0; i < 60; i++) if (drawPuzzle(d)?.archetypeId === 'cut-point') leaked++
   console.log(`   cut-point puzzles leaked into easy/hard/extreme: ${leaked}`)
   check('cut-point never appears outside medium', leaked === 0)
 }

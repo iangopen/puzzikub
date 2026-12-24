@@ -3,7 +3,7 @@
  * Runs the build, every engine harness, and the browser rigs, in sequence,
  * printing each step's pass/fail line and a summary. Exit 1 if anything fails.
  *
- *   npm run verify        build + lint + 11 harnesses + verify:mobile + verify:library
+ *   npm run verify        build + lint + verify-bundle + 19 harnesses + verify:mobile + verify:library + verify-par + verify-board + verify-bank
  *   npm run verify:full   the same plus valueGroupPlanner (~6 min)
  *
  * TWO TRAPS this runner exists to get right (both measured the first time):
@@ -22,8 +22,11 @@ const SEQUENTIAL = [
   'verifyEngine.ts', // NOT *.verify.ts — easy to miss in a glob
   'decoy.verify.ts', 'redherring.verify.ts', 'composed.verify.ts', 'cutpoint.verify.ts',
   'chain.verify.ts', 'mixedGoalPlanner.verify.ts', 'storage.verify.ts',
-  'dragIdentity.verify.ts', 'trapVariants.verify.ts',
+  'dragIdentity.verify.ts', 'trapVariants.verify.ts', 'runOrder.verify.ts',
 ]
+// Both tiers of the search generator (~2 min each) and the play-test logic, side by
+// side: no wall-clock budgets inside. They run after the timed harnesses so they cannot disturb them.
+const PARALLEL = ['searchGenerator.verify.ts hard', 'searchGenerator.verify.ts extreme', 'playtest.verify.ts']
 const BACKGROUND = ['pairingMin.verify.ts', ...(full ? ['valueGroupPlanner.verify.ts'] : [])]
 
 function run(label, cmd) {
@@ -55,11 +58,16 @@ const report = r => {
 
 report(await run('build', 'npm run build'))
 report(await run('lint', 'npm run lint'))
+report(await run('verify-bundle', 'node scripts/verify-bundle.mjs')) // reads the build above
 const bg = BACKGROUND.map(h => run(h, `npx tsx src/lib/${h}`))
 for (const h of SEQUENTIAL) report(await run(h, `npx tsx src/lib/${h}`))
+for (const r of await Promise.all(PARALLEL.map(h => run(h, `npx tsx src/lib/${h}`)))) report(r)
 for (const r of await Promise.all(bg)) report(r)
-report(await run('verify:mobile', 'npm run verify:mobile'))
-report(await run('verify:library', 'npm run verify:library'))
+// These use most of the cores themselves (child processes), so they run one at a time.
+for (const h of ['lookahead.verify.ts', 'touchingSets.verify.ts', 'boardLayout.verify.ts', 'par.verify.ts', 'bank.verify.ts']) report(await run(h, `npx tsx src/lib/${h}`))
+// Each has its own server and browser, and none has a tight time limit.
+for (const r of await Promise.all(['mobile', 'library', 'par', 'board', 'bank'].map(s =>
+  run(`verify-${s}`, `node scripts/verify-${s === 'mobile' ? 'mobile-all' : s}.mjs`)))) report(r)
 
 const bad = results.filter(r => r.code !== 0)
 console.log(`\n==================== VERIFY${full ? ':FULL' : ''} SUMMARY ====================`)

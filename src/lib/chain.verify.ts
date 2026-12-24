@@ -31,7 +31,7 @@ import {
   buildRunsToGroups, buildDecoy, buildComposed, buildCutPoint,
 } from './archetypes'
 import { mixedLayoutMoves, bindMinCostGoal, type WindowSpec } from './mixedGoalPlanner'
-import { generatePuzzle } from './generator'
+import { drawPuzzle } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log(`  FAIL  ${label}`) } }
@@ -350,7 +350,7 @@ console.log('\n7. generatePuzzle integration')
   let chain = 0, valid = 0
   const others = new Map<string, number>()
   for (let i = 0; i < M; i++) {
-    const p = generatePuzzle('medium'); if (!p) continue
+    const p = drawPuzzle('medium'); if (!p) continue
     if (p.archetypeId === 'chain') {
       chain++
       const all = [...p.grid.flat().filter((t): t is Tile => t !== null), ...p.rack]
@@ -364,7 +364,7 @@ console.log('\n7. generatePuzzle integration')
   check('base archetypes still emitted at medium', (others.get('runs-to-groups') ?? 0) + (others.get('groups-to-runs') ?? 0) > 0)
   let leaked = 0
   for (const d of ['easy', 'hard', 'extreme'] as const)
-    for (let i = 0; i < 60; i++) if (generatePuzzle(d)?.archetypeId === 'chain') leaked++
+    for (let i = 0; i < 60; i++) if (drawPuzzle(d)?.archetypeId === 'chain') leaked++
   console.log(`   chain puzzles leaked into easy/hard/extreme: ${leaked}`)
   check('chain never appears outside medium', leaked === 0)
 }

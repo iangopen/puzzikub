@@ -26,6 +26,8 @@
  * Pure module: no React imports, per the architecture rule.
  */
 
+import { WIDE_COLS } from './boardLayout'
+
 export const BASE_TILE_W = 46
 export const BASE_TILE_H = 58
 export const BASE_GAP = 6
@@ -78,8 +80,35 @@ export function tileMetrics(scale: number): TileMetrics {
   }
 }
 
+/** Height of the pinned navigation bar, and a little air. */
+export const NAV_SPACE = 52
+
+/** 100% or 75%: the larger one at which a board of `rows` rows and the rack under it are
+ * in view together below the navigation bar. 75% if neither is, because tiles at 50% are too small
+ * for a desktop; the rack stays pinned while the page scrolls. Never above `max`. */
+export function scaleToFit(rows: number, height: number, max: BoardScale): BoardScale {
+  const fits = (s: number): boolean => {
+    const m = tileMetrics(s)
+    const board = rows * m.h + (rows - 1) * m.gap + m.pad
+    const rack = 16 + 24 + m.h + m.radius(12) * 2 + 8 // margin, label, tiles, padding below
+    return NAV_SPACE + board + rack <= height
+  }
+  if (max <= 0.75 || fits(max)) return max
+  return max > 1 && fits(1) ? 1 : 0.75
+}
+
 /** Total rendered width of a board, including gaps and container padding. */
 export function boardWidth(cols: number, scale: number): number {
   const m = tileMetrics(scale)
   return cols * m.w + (cols - 1) * m.gap + m.pad * 2
 }
+
+/** Side padding of the page around the board (PlayScreen.tsx), both sides together. */
+const PAGE_PADDING = 40
+
+/**
+ * Does a page `width` px wide hold the wide starting board (boardLayout.ts) at 75%? If
+ * not, 12 columns would have to be panned sideways, and the puzzle keeps one set per row.
+ * Asked once, when a puzzle is created: par belongs to the board it was made with.
+ */
+export const wideBoardFits = (width: number): boolean => boardWidth(WIDE_COLS, 0.75) + PAGE_PADDING <= width

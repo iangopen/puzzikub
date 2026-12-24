@@ -1,8 +1,15 @@
-import type { Difficulty, Puzzle } from '../types'
+import type { Difficulty, Puzzle, Tile } from '../types'
 import {
   buildChain, buildChainVariant, buildComposed, buildComposedVariant, buildCutPoint, buildDecoy, buildDecoyVariant,
   buildRedHerring, buildRedHerringVariant, buildGroupsToRuns, buildRunsToGroups, type ArchetypeType, type ArchetypeResult,
+  existsNoRelocationWin,
 } from './archetypes'
+import { layOutWide } from './boardLayout'
+import { idxOf, partitions } from './difficultyProxy'
+import type { Drop } from './mixedGoalPlanner'
+import { buildSearch, replay } from './searchGenerator'
+import { planSetGoal } from './setGoalPlanner'
+import { boardSets } from './validator'
 
 const BUILDERS: Record<ArchetypeType, (diff: Difficulty) => ReturnType<typeof buildGroupsToRuns>> = {
   'groups-to-runs': buildGroupsToRuns,
@@ -83,19 +90,121 @@ export type ForceType =
   | 'composed-third'
   | 'chain-classic'
   | 'chain-mirror'
+  // Not a layer at all: the search generator (searchGenerator.ts). Hard and extreme
+  // only, and reachable ONLY through this flag — it has no probability band.
+  | 'search'
 
 /** The accepted values, for validating untrusted input (e.g. a query param). */
 export const FORCE_TYPES: readonly ForceType[] = [
   'pure-groups-to-runs', 'pure-runs-to-groups', 'decoy', 'red-herring', 'composed', 'cut-point', 'chain',
   'decoy-classic', 'decoy-mirror', 'red-herring-classic', 'red-herring-split',
-  'composed-classic', 'composed-mirror', 'composed-third', 'chain-classic', 'chain-mirror',
+  'composed-classic', 'composed-mirror', 'composed-third', 'chain-classic', 'chain-mirror', 'search',
 ]
 
 export function isForceType(v: string | null | undefined): v is ForceType {
   return !!v && (FORCE_TYPES as readonly string[]).includes(v)
 }
 
+/** Solutions looked at per puzzle. The most any builder makes is 81 (extreme groups-to-runs). */
+export const MAX_SOLUTIONS = 100
+/** Steps shared by the short searches that rank the solutions of a puzzle with several. */
+const RANK_STEPS = 700_000
+/** Then this many longer searches, spread over the best-ranked solutions. Many short
+ * runs find more than a few long ones: a run that starts badly rarely recovers. */
+const SEARCHES = 16
+const SEARCH_STEPS = 60_000
+
+type Table = Pick<Puzzle, 'grid' | 'rack'>
+
+/** Every solution of a puzzle (up to MAX_SOLUTIONS), each a list of sets. The tiles are
+ * for reading number and colour; their ids are not the board's. */
+function solutions({ grid, rack }: Table): Tile[][][] {
+  const bag = [...grid.flat().filter((t): t is Tile => t !== null), ...rack]
+  const tiles = new Map(bag.map(t => [idxOf(t), t]))
+  return partitions(bag, MAX_SOLUTIONS).map(p => p.map(s => s.map(i => tiles.get(i)!)))
+}
+
 /**
+ * The shortest route to a win that the planner finds, over every solution of the
+ * puzzle: the player may finish with any of them. A route counts only if it wins in
+ * the app's own reducer in exactly that many moves. The planner has its own seeded
+ * random numbers, so a puzzle always gets the same answer and Math.random is untouched.
+ *
+ * The search is a heuristic, so a shorter route may still exist (par.verify.ts
+ * measures how often a much longer search finds one). More `searches` find shorter ones:
+ * the stored puzzles (bank.ts) had more time.
+ */
+export function shortestRoute({ grid, rack }: Table, goals = solutions({ grid, rack }), searches = SEARCHES): Drop[] | null {
+  let best: Drop[] | null = null
+  const plan = (goal: Tile[][], seed: number, steps: number): number => {
+    const route = planSetGoal(grid, rack, goal, steps, seed)
+    if (!route) return Infinity
+    if (!best || route.moves < best.length) {
+      const end = replay(grid, rack, route.witness)
+      if (end.won && end.moves === route.moves) best = route.witness
+    }
+    return route.moves
+  }
+  if (goals.length > 1) {
+    const steps = 4 * Math.floor(Math.min(40_000, RANK_STEPS / goals.length) / 4) // the planner wants a multiple of 4
+    const rank = new Map(goals.map(g => [g, plan(g, 1, steps)]))
+    goals = goals.sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, SEARCHES)
+  }
+  if (goals.length) for (let i = 0; i < searches; i++) plan(goals[i % goals.length], 2 + i, SEARCH_STEPS)
+  return best
+}
+
+/** Layouts tried for one puzzle, and puzzles tried, before giving up. */
+const LAYOUTS = 5
+const PUZZLES = 10
+
+/**
+ * The puzzle on the wide board with its par, or null if no layout works. `p` still has the
+ * builder's board, one set per row.
+ */
+export function onWideBoard(p: Puzzle, searches?: number): Puzzle | null {
+  const goals = solutions(p)
+  const sizes = goals.map(g => g.map(s => s.length))
+  for (let j = 0; j < LAYOUTS; j++) {
+    const grid = layOutWide(boardSets(p.grid), sizes)
+    const easy = existsNoRelocationWin(grid, p.rack)
+    if (easy.win || easy.exhausted) continue
+    const route = shortestRoute({ grid, rack: p.rack }, goals, searches)
+    if (route) return { ...p, grid, optimalMoves: route.length }
+  }
+  return null
+}
+
+/**
+ * A new puzzle, with its board laid out and par set HERE for every builder. Players no
+ * longer get these: normal play serves stored puzzles (bank.ts). This makes them, and
+ * serves ?forceArchetype=, play-test round 1 and the harnesses.
+ *
+ * `wide` puts the sets on the wide board (boardLayout.ts); false keeps the builder's
+ * one set per row, for screens where `wideBoardFits` says no. The choice is part of the
+ * puzzle, because par depends on it. Two sets on a row have a gap between them that rack
+ * tiles may fill, so the builder's proof that no win exists without moving a tile does
+ * not carry over: it is checked again on the final board.
+ *
+ * Par is the shortest route found on the final board. The builders' own `minMoves` aims
+ * at one kind of layout on their own board, which put par up to 13 moves too high; it
+ * counts only while the board is still theirs.
+ */
+export function generatePuzzle(diff: Difficulty, forceType?: ForceType, wide = true): Puzzle | null {
+  for (let i = 0; i < PUZZLES; i++) {
+    const p = drawPuzzle(diff, forceType)
+    if (!p) return null
+    if (!wide) return { ...p, optimalMoves: Math.min(p.optimalMoves, shortestRoute(p)?.length ?? Infinity) }
+    const laid = onWideBoard(p)
+    if (laid) return laid
+  }
+  return null
+}
+
+/**
+ * The puzzle itself, still with the builder's own board and move count. The app never calls
+ * this; harnesses that draw hundreds of puzzles only to look at the board do.
+ *
  * Direction is chosen ~50/50 per puzzle so players meet both across a session.
  * It is recorded on archetypeId for internal use only — nothing player-facing
  * reveals it, since naming the mechanic gives away the solution.
@@ -104,7 +213,7 @@ export function isForceType(v: string | null | undefined): v is ForceType {
  * than failing outright.
  *
  * `forceType` (dev-only) bypasses the probability bands entirely and calls one
- * builder directly. When it is undefined — the only case a real player ever hits
+ * builder directly. When it is undefined — the normal mix
  * — nothing below changes: the same Math.random() draws happen in the same order
  * as before this parameter existed, so generation odds are untouched.
  *
@@ -113,7 +222,7 @@ export function isForceType(v: string | null | undefined): v is ForceType {
  * forcing 'decoy' at easy returns null). Failing visibly is the point of a dev
  * flag — silently handing back a different variant would defeat it.
  */
-export function generatePuzzle(diff: Difficulty, forceType?: ForceType): Puzzle | null {
+export function drawPuzzle(diff: Difficulty, forceType?: ForceType): Puzzle | null {
   if (forceType) {
     switch (forceType) {
       case 'pure-groups-to-runs': return generateArchetype('groups-to-runs', diff)
@@ -132,6 +241,7 @@ export function generatePuzzle(diff: Difficulty, forceType?: ForceType): Puzzle 
       case 'composed-third': return generateComposed(diff, d => buildComposedVariant(d, v => v.lowOnClean))
       case 'chain-classic': return generateChain(diff, buildChain)
       case 'chain-mirror': return generateChain(diff, d => buildChainVariant(d, v => v.mirror))
+      case 'search': return generateSearch(diff)
     }
   }
 
@@ -275,6 +385,25 @@ function generateRedHerring(diff: Difficulty, build: TrapBuilder = buildRedHerri
     }
   }
   return null
+}
+
+/** Searched puzzles (searchGenerator.ts). No retry loop: the builder already
+ * keeps drawing until it has its candidates, and returns null only for a tier it
+ * does not serve or after its own draw limit. */
+function generateSearch(diff: Difficulty): Puzzle | null {
+  const result = buildSearch(diff)
+  generationStats.attempts++
+  if (!result) { generationStats.rejected++; return null }
+  return {
+    id: `gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: `${diff} puzzle`,
+    diff,
+    grid: result.grid,
+    rack: result.rack,
+    optimalMoves: result.minMoves,
+    generated: true,
+    archetypeId: 'search',
+  }
 }
 
 export function generateArchetype(type: ArchetypeType, diff: Difficulty): Puzzle | null {

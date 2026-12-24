@@ -22,7 +22,7 @@ import {
   formsValidSetAlone, existsNoRelocationWin, obviousSpots,
 } from './archetypes'
 import { mixedLayoutMoves } from './mixedGoalPlanner'
-import { generatePuzzle } from './generator'
+import { drawPuzzle } from './generator'
 
 let pass = 0, fail = 0
 const check = (label: string, ok: boolean) => { if (ok) pass++; else { fail++; console.log(`  FAIL  ${label}`) } }
@@ -161,7 +161,7 @@ console.log('\n5. generatePuzzle integration (layer wired, hidden tag, mutually 
 for (const diff of DIFFS) {
   let herrings = 0, decoys = 0, total = 0, validAll = 0
   for (let i = 0; i < 200; i++) {
-    const p = generatePuzzle(diff); if (!p) continue; total++
+    const p = drawPuzzle(diff); if (!p) continue; total++
     if (p.archetypeId === 'runs-to-groups-redherring') {
       herrings++
       const all = [...p.grid.flat().filter((t): t is Tile => t !== null), ...p.rack]
@@ -176,7 +176,7 @@ for (const diff of DIFFS) {
 {
   const rate = (diff: 'hard' | 'extreme') => {
     let h = 0, n = 0
-    for (let i = 0; i < 400; i++) { const p = generatePuzzle(diff); if (!p) continue; n++; if (p.archetypeId === 'runs-to-groups-redherring') h++ }
+    for (let i = 0; i < 400; i++) { const p = drawPuzzle(diff); if (!p) continue; n++; if (p.archetypeId === 'runs-to-groups-redherring') h++ }
     return h / n
   }
   const rh = rate('hard'), re = rate('extreme')

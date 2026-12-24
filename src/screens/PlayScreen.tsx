@@ -1,16 +1,32 @@
 import { useEffect, useState, useCallback, useMemo, useRef, useContext } from 'react'
 import { usePlayState } from '../hooks/usePlayState'
 import { useDrag } from '../hooks/useDrag'
+import { usePlaytest, type Playtest } from '../hooks/usePlaytest'
+import { nextPuzzle } from '../lib/bank'
 import { generatePuzzle, isForceType } from '../lib/generator'
+import { playtestRound } from '../lib/playtest'
+import { wideBoardFits, type BoardScale } from '../lib/boardScale'
 import { getNewlyValidCells } from '../lib/validator'
 import { playPlace, playLockIn, playError, playWinFanfare } from '../lib/audio'
 import { Board } from '../components/Board'
 import { Rack } from '../components/Rack'
 import { DragPreview } from '../components/DragPreview'
 import { NavBar } from '../components/NavBar'
+import { HoverBtn } from '../components/HoverBtn'
+import { ConfirmBtn, PlaytestPanel, PlaytestSessions } from '../components/PlaytestPanel'
 import type { Screen, Difficulty, Grid, Puzzle, Tile, DragSrc } from '../types'
 import type { DropTarget } from '../hooks/usePlayState'
 import { TileStyleContext } from '../lib/themes'
+
+/**
+ * The play-test is for `npm run dev` only. Its boards are spoilers and nobody else needs
+ * them, so the production build must drop all of it. That works because the build replaces
+ * import.meta.env.DEV by false: use this constant wherever playtest code is mentioned.
+ * scripts/verify-bundle.mjs checks the result.
+ */
+const DEV = import.meta.env.DEV
+const NO_PLAYTEST = { on: false, playing: false, boardVisible: true, scale: (setting: BoardScale) => setting } as Playtest
+const usePlaytestInDev = DEV ? usePlaytest : (): Playtest => NO_PLAYTEST
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard', 'extreme']
 const CONFETTI_COLORS = ['#A32D2D', '#185FA5', '#BA7517', '#222222']
@@ -80,7 +96,7 @@ interface Props {
   onShowSettings: () => void
   onShowTutorial: () => void
   /** Persisted board-scale preference; 1 = the original 46x58 rendering. */
-  boardScale?: number
+  boardScale?: BoardScale
   /**
    * A puzzle chosen in the Library. When present it is loaded on mount INSTEAD
    * of generating one, and takes precedence over ?forceArchetype (that dev
@@ -91,12 +107,45 @@ interface Props {
   onSavedPuzzleCleared?: () => void
 }
 
-export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, onShowTutorial, boardScale = 1, savedPuzzle, onSavedPuzzleCleared }: Props) {
-  const { grid, rack, moves, undos, won, invalidCells, drop, undo, reset, loadPuzzle } = usePlayState()
+export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, onShowTutorial, boardScale: scaleSetting = 1, savedPuzzle, onSavedPuzzleCleared }: Props) {
+  const play = usePlayState()
+  const { grid, rack, moves, undos, won, invalidCells, drop, undo, reset, loadPuzzle } = play
   const { drag, startDrag, startDragTouch, updatePos, endDrag } = useDrag()
   const tileStyle = useContext(TileStyleContext)
 
-  const [diff, setDiff] = useState<Difficulty>(savedPuzzle?.diff ?? 'easy')
+  /**
+   * DEV-ONLY: ?forceArchetype=decoy|red-herring|composed|cut-point|
+   * pure-groups-to-runs|pure-runs-to-groups generates every puzzle live, as that
+   * variant. Without it puzzles come from the stored bank (lib/bank.ts). Read once on mount, deliberately has NO UI affordance — a normal
+   * player browsing the page has no way to discover or trigger it. Anything
+   * unrecognised is ignored and generation behaves exactly as it does without
+   * the parameter.
+   *
+   * Each variant is tier-restricted, so the forced build only succeeds on a
+   * difficulty that variant ships at: decoy/red-herring/composed are
+   * hard/extreme only, cut-point is MEDIUM only, and search (searchGenerator.ts)
+   * is hard/extreme only. This screen mounts on 'easy', so reaching a forced
+   * variant means clicking its difficulty. Search is the exception: its link is
+   * the play-test link, so it opens on hard, the first tier it exists at.
+   */
+  const forceType = useMemo(() => {
+    if (typeof window === 'undefined') return undefined
+    const raw = new URLSearchParams(window.location.search).get('forceArchetype')
+    return isForceType(raw) ? raw : undefined
+  }, [])
+
+  /**
+   * DEV-ONLY: ?playtest=1, 2 or 3 serves a fixed set of puzzles and records what
+   * happened (lib/playtest.ts). Read once on mount like the flag above, linked
+   * from nowhere, and it wins over ?forceArchetype. A Library puzzle opens as usual.
+   */
+  const [round] = useState(() => DEV && !savedPuzzle ? playtestRound(window.location.search) : null)
+  const playtest = usePlaytestInDev(round, play)
+  const boardScale = playtest.scale(scaleSetting)
+  const frozen = playtest.on && !playtest.playing
+
+  const startTier: Difficulty = forceType === 'search' ? 'hard' : 'easy'
+  const [diff, setDiff] = useState<Difficulty>(savedPuzzle?.diff ?? startTier)
   const [currentPuzzle, setCurrentPuzzle] = useState<Puzzle | null>(null)
   const [hoverTarget, setHoverTarget] = useState<
     { to: 'grid'; row: number; col: number } | { to: 'rack' } | null
@@ -159,17 +208,17 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
   /** Mouse drag start, gated by the compatibility-event guard. */
   const handleTileMouseDown = useCallback((e: React.MouseEvent, tile: Tile, src: DragSrc) => {
-    if (Date.now() - touchEndedAtRef.current < TOUCH_MOUSE_SUPPRESS_MS) return
+    if (frozen || Date.now() - touchEndedAtRef.current < TOUCH_MOUSE_SUPPRESS_MS) return
     startDrag(e, tile, src)
-  }, [startDrag])
+  }, [startDrag, frozen])
 
   const handleTileTouchStart = useCallback((e: React.TouchEvent, tile: Tile, src: DragSrc) => {
     // A drag is already in flight (another finger). Ignore the newcomer rather
     // than hijacking the gesture — the original touchId keeps driving.
-    if (drag) return
+    if (drag || frozen) return
     setHover(null)
     startDragTouch(e, tile, src)
-  }, [drag, setHover, startDragTouch])
+  }, [drag, frozen, setHover, startDragTouch])
 
   // Confetti scatter is a PURE function of confettiId (seeded PRNG), so render
   // stays idempotent while each win still gets a fresh pattern.
@@ -184,30 +233,12 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
     }))
   }, [confettiId])
 
-  /**
-   * DEV-ONLY: ?forceArchetype=decoy|red-herring|composed|cut-point|
-   * pure-groups-to-runs|pure-runs-to-groups pins every generated puzzle to that
-   * variant. Read once on mount, deliberately has NO UI affordance — a normal
-   * player browsing the page has no way to discover or trigger it. Anything
-   * unrecognised is ignored and generation behaves exactly as it does without
-   * the parameter.
-   *
-   * Each variant is tier-restricted, so the forced build only succeeds on a
-   * difficulty that variant ships at: decoy/red-herring/composed are
-   * hard/extreme only, and cut-point is MEDIUM only. Since this screen mounts
-   * on 'easy', reaching a forced variant means clicking its difficulty.
-   */
-  const forceType = useMemo(() => {
-    if (typeof window === 'undefined') return undefined
-    const raw = new URLSearchParams(window.location.search).get('forceArchetype')
-    return isForceType(raw) ? raw : undefined
-  }, [])
-
   const generate = useCallback((d: Difficulty) => {
     onSavedPuzzleCleared?.()
     setGenFailed(false)
     for (let i = 0; i < 5; i++) {
-      const p = generatePuzzle(d, forceType)
+      const wide = wideBoardFits(window.innerWidth)
+      const p = forceType ? generatePuzzle(d, forceType, wide) : nextPuzzle(d, wide)
       if (p) {
         loadPuzzle(p); setCurrentPuzzle(p)
         // Console-only confirmation that the forced variant really was built.
@@ -216,17 +247,18 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
         return
       }
     }
-    if (forceType) console.log(`[forceArchetype=${forceType}] no puzzle for diff=${d} (trap layers are hard/extreme only)`)
+    if (forceType) console.log(`[forceArchetype=${forceType}] no puzzle for diff=${d} (trap layers and search are hard/extreme only)`)
     setGenFailed(true)
   }, [loadPuzzle, forceType, onSavedPuzzleCleared])
 
   useEffect(() => {
+    if (playtest.on) return // usePlaytest loads its own puzzles
     // Mount-only initialisation: load the Library's puzzle or generate one. Both
     // paths set state, which is the point; moving this out of an effect would
     // change when generation runs (and the generate() path is shared with New).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (savedPuzzle) { loadPuzzle(savedPuzzle); setCurrentPuzzle(savedPuzzle) }
-    else generate('easy')
+    else generate(startTier)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDiff = (d: Difficulty) => { setDiff(d); generate(d) }
@@ -364,8 +396,10 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
       <div style={{ maxWidth: 720, margin: '0 auto', padding: '0 20px' }}>
 
+        {DEV && playtest.on && <PlaytestPanel pt={playtest} reducedTo={boardScale < scaleSetting ? boardScale : null} />}
+
         {/* Difficulty pills */}
-        <div style={{ display: 'flex', gap: 8, margin: '16px 0' }}>
+        {!playtest.on && <div style={{ display: 'flex', gap: 8, margin: '16px 0' }}>
           {DIFFS.map(d => (
             <button
               key={d}
@@ -385,9 +419,9 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
               {d}
             </button>
           ))}
-        </div>
+        </div>}
 
-        {genFailed ? (
+        {playtest.on && !playtest.boardVisible ? null : genFailed ? (
           <div style={{ color: 'var(--text-secondary)', fontSize: 13, padding: '20px 0' }}>
             Failed to generate.{' '}
             <button
@@ -402,7 +436,9 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
         ) : (
           <>
             <div style={{ display: 'flex', alignItems: 'center', fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 12px' }}>
-              moves: {moves}&nbsp;&nbsp;par: {par ?? '—'}&nbsp;&nbsp;rack: {rack.length}
+              {playtest.on
+                ? <>moves: {moves}&nbsp;&nbsp;rack: {rack.length}</>
+                : <>moves: {moves}&nbsp;&nbsp;par: {par ?? '—'}&nbsp;&nbsp;rack: {rack.length}</>}
             </div>
 
             {/*
@@ -426,17 +462,28 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
               />
             </div>
 
-            <Rack
-              tiles={rack}
-              drag={drag}
-              onTileMouseDown={handleTileMouseDown}
-              onTileTouchStart={handleTileTouchStart}
-              onRackEnter={() => setHover({ to: 'rack' })}
-              onRackLeave={() => setHover(null)}
-              scale={boardScale}
-            />
+            {/*
+              RACK PINNED TO THE BOTTOM OF THE VIEWPORT when the board is taller
+              than the screen. Chain's 10-row board is ~670px at 100%, so on a
+              390x844 phone the rack used to start below the fold and could not
+              be touched without scrolling first. `sticky` (not `fixed`) leaves
+              it in normal flow: when the page is scrolled down far enough the
+              rack sits in its own place under the board and covers nothing.
+              The opaque background keeps board rows from showing through.
+            */}
+            {!frozen && <div style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'var(--bg)', paddingBottom: 8 }}>
+              <Rack
+                tiles={rack}
+                drag={drag}
+                onTileMouseDown={handleTileMouseDown}
+                onTileTouchStart={handleTileTouchStart}
+                onRackEnter={() => setHover({ to: 'rack' })}
+                onRackLeave={() => setHover(null)}
+                scale={boardScale}
+              />
+            </div>}
 
-            {won && (
+            {won && !playtest.on && (
               <div style={{ color: '#27500A', fontSize: 13, margin: '12px 0' }}>
                 <span className="win-text-in">
                   {par !== null && moves === par
@@ -450,17 +497,20 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 20, margin: '12px 0' }}>
+            {!frozen && <div style={{ display: 'flex', gap: 20, margin: '12px 0' }}>
               <HoverBtn onClick={undo} disabled={moves === 0}>Undo</HoverBtn>
-              <HoverBtn onClick={reset}>Reset</HoverBtn>
-              <HoverBtn onClick={() => generate(diff)}>New</HoverBtn>
-            </div>
+              <HoverBtn onClick={playtest.on ? playtest.reset : reset}>Reset</HoverBtn>
+              {DEV && playtest.on
+                ? <ConfirmBtn label="Give up" confirm="Give up for good?" onConfirm={playtest.giveUp} />
+                : <HoverBtn onClick={() => generate(diff)}>New</HoverBtn>}
+            </div>}
 
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 32 }}>
               undos: {undos}
             </div>
           </>
         )}
+        {DEV && playtest.on && <PlaytestSessions pt={playtest} />}
       </div>
 
       {drag && <DragPreview drag={drag} tileStyle={tileStyle} scale={boardScale} />}
@@ -488,33 +538,5 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
         </div>
       )}
     </div>
-  )
-}
-
-
-function HoverBtn({ onClick, disabled = false, children }: {
-  onClick: () => void
-  disabled?: boolean
-  children: string
-}) {
-  const [hov, setHov] = useState(false)
-  return (
-    <button
-      style={{
-        fontSize: 13,
-        color: disabled ? 'var(--border)' : hov ? 'var(--text-primary)' : 'var(--text-secondary)',
-        background: 'transparent',
-        border: 'none',
-        cursor: disabled ? 'default' : 'pointer',
-        padding: 0,
-        transition: 'color 0.1s ease',
-      }}
-      disabled={disabled}
-      onClick={onClick}
-      onMouseEnter={() => setHov(true)}
-      onMouseLeave={() => setHov(false)}
-    >
-      {children}
-    </button>
   )
 }

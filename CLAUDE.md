@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-11-11 — repo polish: real README + screenshots, DarkVeil credited, lint at 0 and part of `npm run verify`; merged and deployed.*
+*Last updated: 2026-12-24 — on branch `search-tiers` (off `deep-puzzles`; pull request into main open, NOT merged, NOT deployed): all four tiers are served from 600 stored search puzzles, sets on the wide board stand one cell in from the edge, and the play-test is no longer in the production build. The live site has none of this.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,8 +16,8 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 11 engine harnesses + verify:mobile + verify:library  (~6 min)
-npm run verify:full   the same + valueGroupPlanner                                  (~8 min)
+npm run verify        build + lint + verify-bundle + 19 engine harnesses + verify:mobile, :library, -par, -board, -bank  (~10 min)
+npm run verify:full   the same + valueGroupPlanner                                  (~12 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
 Exit 1 on any failure, with a per-step summary (`scripts/verify-all.mjs`). Two
@@ -173,7 +173,15 @@ harness needs an independent oracle. Note the cut-point archetype **cannot** use
 it at all — `solveBag` rejects its bags outright, which is precisely the
 NODUP proof that the archetype requires m=2.
 
-### 3. The cost model (Step 6) — how par is computed
+### 3. The cost model (Step 6) — how the BUILDERS count moves
+***The par a player sees is NOT the builder's `minMoves`.*** `generatePuzzle` in
+`generator.ts` replaces it, in one place for every builder, with the shortest route
+`planSetGoal` finds over all solutions (`shortestRoute`), accepted only if replaying it
+through `playReducer` wins in exactly that many moves. The builders aim at one kind of
+layout, so their number was up to 13 moves too high. Everything below, and every par
+pinned in a builder's harness, is about the builder's number: still a valid check of that
+code, not a statement about how short a puzzle is.
+
 For a goal layout (an injective tile→cell map) the misplaced tiles form a
 functional graph whose components are simple paths and simple cycles, so:
 ```
@@ -202,25 +210,27 @@ window slot saying "red 4" can be filled by either copy. Therefore:
   **The cut-point archetype sits at exactly d=6**, so lowering this constant
   breaks it; `cutpoint.verify.ts` pins the value.
 
-Known scope limit, unchanged: par is exact for the goal family a builder aims
-at, so it remains an **upper bound** on the true optimum over every conceivable
+Known scope limit: `minMoves` is exact for the goal family a builder aims at, and often
+far above the shortest win. The displayed par is an **upper bound** too, a much closer one, on the true optimum over every conceivable
 winning layout. Full-win BFS is infeasible at real tile counts. Player-facing UI
 says "par", never "optimal".
 
-### 4. The archetypes now shipping
-| archetype | tiers | par | mechanic |
-|---|---|---|---|
-| `groups-to-runs` | all | 11/16/20/~24 | board = value groups, goal = colour runs |
-| `runs-to-groups` | all | 11/16/20/23 | the mirror |
-| `runs-to-groups-decoy` | hard, extreme | 22 / 25 (variants 19-23 / 22-27) | ONE tempting run-extension that dead-ends |
-| `runs-to-groups-redherring` | hard, extreme | 21 / 24 (shipped: 20-24 / 27-32) | TWO tempting extenders, both dead ends |
-| `runs-to-groups-composed` | hard, extreme | 24 / 27 (extreme also 31) | decoy + red herring on one board, coupled |
-| `cut-point` | **medium only** | **12** | **duplicates force valid runs to be CUT APART** |
-| `chain` | **medium only** | **9** | **a DEDUCTIVE chain: 8 forced deductions in sequence** |
+### 4. The archetypes (NOT in normal play since `search-tiers`: only ?forceArchetype=, play-test 1 and harnesses)
+*Builder par by tier / then the par displayed since 2026-12-23 (median).*
+
+| archetype | tiers | builder par | displayed | mechanic |
+|---|---|---|---|---|
+| `groups-to-runs` | all | 11/13/20/24 | 10/12/16/19 | board = value groups, goal = colour runs |
+| `runs-to-groups` | all | 11/16/20/23 | 11/14/14/17 | the mirror |
+| `runs-to-groups-decoy` | hard, extreme | 22 / 25 (variants 19-23 / 22-27) | 12 / 15 | ONE tempting run-extension that dead-ends |
+| `runs-to-groups-redherring` | hard, extreme | 21 / 24 (shipped: 20-24 / 27-32) | 14 / 19 | TWO tempting extenders, both dead ends |
+| `runs-to-groups-composed` | hard, extreme | 24 / 27 (extreme also 31) | 12 / 18 | decoy + red herring on one board, coupled |
+| `cut-point` | **medium only** | 12 | **12** | **duplicates force valid runs to be CUT APART** |
+| `chain` | **medium only** | 9 | **9** | **a DEDUCTIVE chain: 8 forced deductions in sequence** |
 
 `archetypeId` is internal only — nothing player-facing names the mechanic.
 Dev-only `?forceArchetype=` accepts all of them (each still tier-restricted).
-*The first par in each trap row is the ORIGINAL puzzle, still pinned by its own
+*The first builder par in each trap row is the ORIGINAL puzzle, still pinned by its own
 harness; the bracket is what the `trap-variety` branch ships. See "Branch
 `trap-variety`" under Current status.*
 
@@ -312,8 +322,8 @@ inside the `Board.tsx` width limit.
 See `src/types.ts` for the full definitions (Tile, Grid, Difficulty,
 Screen, Puzzle, DragSrc, NUM_COLOR). Two non-obvious contracts not
 expressed by the types themselves: `Puzzle.grid` is the starting board
-— fully solved, NO gaps, ever; `Puzzle.optimalMoves` is computed from
-construction, not searched.
+— fully solved, NO gaps, ever; `Puzzle.optimalMoves` is the
+shortest route a search found (`generatePuzzle` sets it), an upper bound.
 
 **Full per-step migration history — `MIGRATION_M2_LOG.md`.** The dated Step 1-12
 log, the build-unblock session, and the decoy / red herring / composed / coupled /
@@ -389,12 +399,20 @@ export function isValidGroup(tiles: Tile[]): boolean
 export function validateGrid(grid: Grid): boolean
 export function getInvalidCells(grid: Grid): Set<string>
 export function getNewlyValidCells(prevGrid: Grid, newGrid: Grid): Set<string>
+export function splitStrip(tiles: Tile[]): { sets: [number, number][]; loose: number[] }
+export function boardSets(grid: Grid): Tile[][]
 ```
 **Coverage is HORIZONTAL-ONLY** (corrected in the generator-audit session by
 reading `validator.ts`; this section used to say "either direction", which the
-code has not done for a long time): a tile is valid only if its maximal
-contiguous segment within its own ROW is a valid run or group of length ≥3.
-Vertical adjacency means nothing. Win condition: `rack.length === 0 && validateGrid(grid)` —
+code has not done for a long time). Vertical adjacency means nothing.
+**Sets may touch (since 2026-12-23):** an unbroken strip of tiles in a ROW is valid if it can
+be cut into valid sets that use every tile. ***`splitStrip` is the only place that rule
+lives.*** The win, the error marking, the lock-in, `boardSets` (which sets stand on a board)
+and `obviousSpots` all call it; never test a whole strip with `isOrderedRun || isValidGroup`
+again. It is a DP because the first cut that fits can be wrong (`5b 5k 5a 5r 6r 7r`), and its
+tie-break is fixed so that the marking does not flicker. **On the board a run must read ascending, left to
+right** (`isOrderedRun`, pinned by `runOrder.verify.ts`); `isValidRun` stays order-free
+because the solver and builders reason about bags. Win condition: `rack.length === 0 && validateGrid(grid)` —
 no bag-based fallback, ever.
 
 ### Generator + Archetypes (src/lib/generator.ts, src/lib/archetypes.ts)
@@ -420,9 +438,9 @@ extend it, combine multiple blocks, or use a different approach
 entirely, provided the four invariants above hold and are verified
 with real generated output.
 
-`optimalMoves` should be computed directly from how the puzzle was
-constructed (the builder knows how many tiles must move), not
-recovered later via search.
+`optimalMoves` is set by `generatePuzzle` from a search ("m=2 ARCHITECTURE" §3). The old
+rule here, to take it from the construction, is what made par far too high: the builder
+knows one way to finish, not the shortest one.
 
 ### Verification harness (src/lib/verifyEngine.ts)
 A standalone script, run via `npx tsx src/lib/verifyEngine.ts` (no
@@ -797,22 +815,64 @@ src/lib/mixedGoalPlanner.ts  cost model: mixedLayoutMoves + bindMinCostGoal
 src/lib/archetypes.ts     puzzle construction — all six builders
 src/lib/editorRules.ts    pure editor rules: usedIds / mintTile, TILE_COPIES cap
 src/lib/storage.ts        save/load + legacy id-less blob migration
-src/lib/generator.ts      routes generatePuzzle(diff) to archetype builder(s)
+src/lib/generator.ts      routes generatePuzzle(diff) to archetype builder(s). LIVE generation: only for
+                          ?forceArchetype=, play-test round 1, the build scripts and the harnesses
+src/lib/bank.ts           what players get: nextPuzzle(diff, wide), the 48 forms, puzzles seen
+src/lib/bank/*.json       the stored puzzles; routes.json = the answers, never import it in the app
+src/lib/bankRules.ts      what a stored puzzle must pass (build and harness only, not the app)
+src/lib/bank.build.ts     makes the bank, or lays its wide boards out again (`relay`); childJobs.ts
+                          runs scripts on several processes
+src/lib/bank.compare.ts   `npx tsx src/lib/bank.compare.ts <commit>`: what a new layout changed in the
+                          bank, and proof that nothing else did (seconds)
 src/lib/difficultyProxy.ts   non-par difficulty proxies (solution count, technique
                              ladder, ...) + partitionCount, used by the
                              runs-to-groups uniqueness gate
-src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter]` —
-                             the tables in GENERATOR_AUDIT.md (~10 min unfiltered)
+src/lib/generatorAudit.ts    `npx tsx src/lib/generatorAudit.ts 200 [filter] [thought]` —
+                             the tables in GENERATOR_AUDIT.md (~10 min unfiltered).
+                             `thought` prints only trick %, shapes, careful player
+src/lib/searchGenerator.ts   the SEARCH generator (dev flag only, hard + extreme)
+src/lib/setGoalPlanner.ts    shortest route found for any list of goal sets, any number
+                             of duplicates. generator.ts `shortestRoute` runs it for par
+src/lib/boardLayout.ts       layOutWide: the wide starting board. generatePuzzle runs it for every
+                             builder, checks again that no win exists without moving a tile, then
+                             sets par. The builders keep their own one-set-per-row grids
+src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
+src/lib/playtest.ts          ?playtest=1, 2 and 3 (dev only): puzzles, timing, saving, backups, export.
+                             UI in components/PlaytestPanel.tsx, glue in
+                             hooks/usePlaytest.ts. Its header says how to remove it
+src/lib/playtestRound2.ts    round 2: groups, order, and the checks a stored puzzle must pass.
+                             playtestRound2.json = the ten puzzles (SPOILERS, do not print),
+                             drawn by `npx tsx src/lib/playtestRound2.build.ts --replace`
+src/lib/playtestRound3.ts    round 3, the same way: playtestRound3.json (SPOILERS), playtestRound3.build.ts
 ```
+**Touching sets and the wide board in a browser — `node scripts/verify-board.mjs`** (16 checks by
+mouse, 16 by touch; part of `npm run verify`; `SHOTS=1` saves screenshots).
+**Stored puzzles in a browser — `node scripts/verify-bank.mjs`** (35 checks: every tier won in par by
+mouse, by touch on a tablet (wide board) and by touch on a phone, New 20 times per tier without a repeat, its time with a slow CPU, the Library's
+Generate buttons; part of `npm run verify`).
+**What the production build contains — `node scripts/verify-bundle.mjs`** (8 checks on dist/: all
+stored puzzles in it, no routes, no play-test and none of its boards; part of `npm run verify`).
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
 LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
-**Deployed-site smoke test — `npm run verify:live [url]`** (14 checks,
+**Deployed-site smoke test — `npm run verify:live [url]`** (15 checks,
 `scripts/verify-live.mjs`, default URL = the live site). Run it after every
 `npm run deploy`. It is committed on purpose: two sessions lost a throwaway version.
 
-**Browser checks — `npm run verify:mobile` (120 checks: mobile 42, wide 24,
-touch 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
+**Search puzzles in a browser — `node scripts/verify-search.mjs`** (19 checks: the link
+opens on hard, rack usable at 100% on a 390px phone without scrolling, fit at every
+scale, generation time, one puzzle per tier and device played to a win in par;
+rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
+
+**Par in a browser — `node scripts/verify-par.mjs`** (part of `npm run verify`; a hard puzzle
+won in par, old Library puzzles and running play-tests keep their par, time to a new puzzle).
+
+**Play-test mode in a browser — `node scripts/verify-playtest.mjs`** (round 1: 32 checks
+at desktop size, 30 by touch at 390px; rounds 2 and 3: 30 and 24 at desktop size; side by side,
+about a minute). Not part of `npm run verify`.
+
+**Browser checks — `npm run verify:mobile` (174 checks: mobile 42, wide 24,
+touch 54, touch again on forced chain 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
 PlayScreen/App or index.css.** See "THE BROWSER VERIFICATION RIG".
 
 **Harnesses — run with `npx tsx <path>`. Re-run ALL of them after any
@@ -833,6 +893,27 @@ src/lib/dragIdentity.verify.ts      29
 src/lib/trapVariants.verify.ts     118   (every shipped trap/chain VARIANT: proof,
                                           invariants, replay, pinned par, and
                                           four broken variants that must fail)
+src/lib/touchingSets.verify.ts       42   (splitStrip vs brute force on all 16.7 million strips of up
+                                          to 6 tiles and 400,000 longer ones; existsNoRelocationWin
+                                          vs brute force on 3,000 boards; ~15 s, child processes)
+src/lib/boardLayout.verify.ts        33   (the wide board on 1,200 puzzles, and its table; 1-2 min,
+                                          child processes. Arg = another first seed)
+src/lib/runOrder.verify.ts           16   (a run must read ascending on the board)
+src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier from fixed
+                                          seeds: reached by replay, beaten by a much longer
+                                          search on at most 5%. ~80 s over child processes.
+                                          Arg = another first seed)
+src/lib/lookahead.verify.ts          13   (lookaheadGrade vs a literal version, step by step, and vs the
+                                          only solution, on 300 puzzles; ~7 s)
+src/lib/bank.verify.ts               62   (EVERY stored puzzle, both boards, as stored and in 5 forms;
+                                          one broken puzzle per rule; serving. ~2 min)
+src/lib/playtest.verify.ts            85   (all rounds, backups; the ten and the six stored puzzles; 4/4/4 split, save and restore, hidden time,
+                                          export, localFlipRows on hand-made puzzles)
+src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
+                                          solution, trick fails, no win without moving
+                                          a tile, no free rack tile, enough split rows,
+                                          par replayed; one broken puzzle per check;
+                                          board search vs brute force. Arg `hard` or `extreme` = one tier)
 src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
                                           run it in the background.
                                           planValueGroupGoal vs its exhaustive
@@ -843,6 +924,247 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-24 — a free cell at the edges of the wide board (branch `search-tiers`): pull request open, NOT merged, NOT deployed
+Table: **`GENERATOR_AUDIT.md` §15**.
+
+`layOutWide` used to push sets against the left and right edge, so a rack tile that extends a
+set there had nowhere to go without moving the whole set first. Now every set stands one cell in,
+if the row has room for that and a gap between its two sets. With room for one margin only, it goes
+to the side where a run can still grow. Still 12 columns: 13 are wider than the page.
+
+**Verified on all 600 stored puzzles:**
+- Every rack tile that extends a set has room to do it: 314 of 314, before 194.
+- Median wide par: easy 7 → 5, medium 10 → 9, hard 16 → 14, extreme 21 → 20. Narrow: 5, 9, 15, 19.
+- Mirroring keeps the margins: all 48 forms of all 1,200 boards have them and reach par by replay.
+- Sets, racks, narrow boards, narrow par, grades, order and stamp are the same as before; rounds 2 and 3
+  of the play-test are byte for byte the same.
+
+**Lay the wide boards out again after a change to `layOutWide`:** `npx tsx src/lib/bank.build.ts relay`
+(six minutes, no search, the same result every time), then `bank.compare.ts <commit>` and `bank.verify.ts`.
+
+**Do not break:**
+- `needsMargin` in bankRules.ts refuses a board that leaves out a margin. `round3Problems` ignores that one
+  rule on purpose: round 3 keeps its old boards so that all its results compare.
+
+**Open:**
+- 2 of 2,741 rows (two runs of five) have room for one margin only.
+- Rounds 2 and 3 of the play-test still have sets against the edge, so their par and moves are not
+  comparable with normal play. Round 1 draws its puzzles live and has the new layout.
+
+### 2026-12-24 — easy and medium from the search too (branch `search-tiers`, off `deep-puzzles` 80f9fd3): pull request open, NOT merged, NOT deployed
+Tables: **`GENERATOR_AUDIT.md` §14**.
+
+**The four tiers** (`RULES` in bankRules.ts, 150 puzzles each):
+
+| | sets | rack | rows to split | highest grade | steps |
+|---|---|---|---|---|---|
+| easy | 4 or 5 | 2 | 1 or 2 | 1 | |
+| medium | 6 or 7 | 3 | 3 or more | 1 or 2 | at most 2 at grade 2 |
+| hard | 10 | 4 | 5 or more | 2 or more | at least 3 at grade 2 or more |
+| extreme | 14 | 6 | 7 or more | 3 or more | at least 2 at grade 3 or more |
+
+**Verified:** all 600 on both boards, as stored and in 5 random forms: one solution, the trick fails, no
+free rack tile, a tile has to move, par by replay, and the grade limits in all 48 forms. No two
+in a tier share a shape or a starting board. Hard, extreme and round 3 are byte for byte as before.
+
+**Rebuild the bank:** `npx tsx src/lib/bank.build.ts 0.5 easy medium` (4 minutes; other tiers
+and their routes stay as they are) or `npx tsx src/lib/bank.build.ts 12` for all four (about 40
+minutes), then `npx tsx src/lib/bank.verify.ts`. If round 3 is to change too, build it first
+(`playtestRound3.build.ts --replace`): the bank leaves out its six.
+
+**Do not break:**
+- Count shapes with `shapeSig` only. It ignores row order, side, value shift, mirror and colour names.
+  A looser count hid that the old easy tier had 5 shapes on 2 starting boards.
+- In PlayScreen every mention of the play-test goes through `DEV` (import.meta.env.DEV), and
+  the play-test modules do no work when loaded. Otherwise the build keeps them: 16 spoiler
+  boards were in it before. `verify-bundle` fails if that comes back.
+
+**Open:**
+- No person has played the new easy and medium puzzles. The tiers are set by proxies.
+- Easy is much shorter than before: median par 5 on both boards. 14 of 150 have par 3 on the wide board.
+- ?forceArchetype= still works on the live site, as it always has, so the template code is still in
+  the build. No screen links to it.
+
+### 2026-12-23 — deeper puzzles from a bank (branch `deep-puzzles`, off `board-layout` d4278ee): NOT merged, NOT deployed
+Tables: **`GENERATOR_AUDIT.md` §13**.
+
+**The grade** (`lookaheadGrade` in difficultyProxy.ts) is how many steps ahead a player has to
+look. Solve the bag one set at a time, always by the lowest grade that makes progress. Grade 0: a
+tile has one set left that it can join. Grade d: all but one of a tile's sets lead to a
+contradiction at level d. No work limit, so a grade is never cut short.
+***NO PERSON HAS CONFIRMED IT.*** It fits round 1 (templates 1, search puzzles 2), nothing more.
+- The HIGHEST grade is the same in all 48 forms of a puzzle. The NUMBER of steps per grade is not:
+  it depends on which of several forced tiles is taken first. So a rule about steps must hold in
+  every form (`stepProblems` in bankRules.ts).
+
+**The bank:** see the `search-tiers` section above. Each puzzle has a wide and a narrow board, each
+with its own par, and is served in one of 48 forms. The browser remembers what it has seen in
+`puzzikub_seen`.
+
+**Round 3:** http://localhost:5174/puzzikub/?playtest=3 with `npm run dev -- --port 5174 --strictPort`.
+Six N=14, K=6 puzzles, three of highest grade 2 and three of grade 3, matched in pairs on tiles,
+split rows and careful-player score. The groups alternate, so the page names them only at the end.
+
+**Backups:** Start over is at the bottom of the page, names what it erases, and first saves a dated
+backup (`<round key>_backups`, last five per round). Restore swaps it with the current session. If
+there is no room for a backup, nothing is erased.
+
+**Do not break:**
+- Never print or screenshot a stored round 2 or 3 board. After an erase the page deals STORED
+  puzzles again: a screenshot there leaked one, and round 3 was redrawn because of it.
+- `routes.json` and `bankRules.ts` must stay out of the app: they hold the answers.
+
+**Open:**
+- Round 3 itself. Six puzzles and one player can show a large effect only.
+- Ian's lost round 2 results cannot be recovered from the app: Start over deleted the only copy.
+- Extreme on a phone has 14 to 17 rows, so the board scrolls at 100%. On a 390 px screen the seventh
+  column of every narrow board is cut off at 100% too, and has to be panned to. 75% fits.
+
+### 2026-12-23 — touching sets + wide board (branch `board-layout`, off `search-generator` fdef6ff): NOT merged, NOT deployed
+Table (size, par and timing before and after): **`GENERATOR_AUDIT.md` §12**.
+
+**The rule:** sets in a row may touch (`splitStrip`, see Validator above). **The board:**
+12 columns, two sets per row, one on each side (one cell in from the edge since 2026-12-24), the
+longest with the shortest, at least one empty row and room for every solution. Where pairing saves no row (all runs-to-groups boards
+and their traps) one set stays on each row, with a free cell on both sides so that a tempting
+rack tile still has its spot, and the empty rows are gone.
+
+**Verified (real output):**
+- 1,200 puzzles: 0 won without moving a tile, every par reached by replay, all at least as wide as tall.
+- Mouse and touch: a win with sets touching, the right tiles marked, Undo back to the start.
+- The old `existsNoRelocationWin` missed 295 wins on 3,000 small boards; the new one none.
+
+**Do not break:**
+- Starting boards never have touching sets. `layOutWide` keeps a gap.
+- The layout is chosen once, when a puzzle is created (`wideBoardFits`, page under 539 px = one
+  set per row). Par belongs to that board, so never lay a puzzle out again later.
+- A builder's `minMoves` counts for its own grid only, so it may not lower par on a wide board.
+- `planSetGoal` must be able to PUSH sets along a row. The best routes now fill whole rows with
+  three sets; without pushing it missed them on 7 of 23 extreme decoys.
+
+**Open:**
+- Par fell on many template puzzles: median easy runs-to-groups 11 → 8, medium 14 → 10, chain
+  9 → 7. Whether they are also easier to play has not been tested. Difficulty was out of scope.
+- *(Fixed 2026-12-24: sets against the edge had no free cell on that side for a rack tile.)*
+- Three of the ten stored round 2 puzzles (5, 6 and 10) now have a route one move shorter than
+  their stored par. The numbers were left alone so that all round 2 results use one par.
+- Par of LIVE puzzles can be one too high: 3 of 100 medium puzzles, all cut-point. The bank had
+  a longer search.
+- `desktop.png`, `phone.png` and `neon.png` in the README still show the old boards
+  (`node scripts/screenshots.mjs` makes new ones).
+
+### 2026-12-23 — play-test round 2 (branch `search-generator`): NOT merged, NOT deployed
+**Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=2
+Ten stored puzzles: 3 baseline, 3 big, 2 top score, 2 big rack. Round 1 results, the groups
+and the ten puzzles' sizes: **`GENERATOR_AUDIT.md` §11**.
+
+**Verified (harness 63/0; browser round 2 30/0, round 1 32/0 and 30/0):**
+- Every stored puzzle has one solution, resists the trick, has no free rack tile, needs
+  enough splits, and reaches par by replay. Six broken puzzles are refused.
+- One baseline puzzle each in positions 1-3, 4-7 and 8-10, the rest shuffled.
+- Rounds have separate keys (`puzzikub_playtest`, `puzzikub_playtest2`). Round 1's saved
+  format, export and page are unchanged: the same HTML as the previous commit at 36 of 36
+  compared steps, with and without `?playtest=1`.
+- New in the export: `group`, `secondsToFirstMove`, `moveSeconds` (active seconds when each
+  tile landed, over all attempts; undo and reset are not moves), `tedious`, `another`.
+- A 14-row board with its rack needs about 1090 px of window height at 100%. Lower windows
+  show all of round 2 at 75%, which fits from about 855 px. Below that the rack stays in
+  view and the board scrolls.
+
+**Do not break:** never print or screenshot the stored boards; checks play puzzles they draw
+themselves. The board scale for round 2 is one value for all ten, so that tile size does not
+differ between groups.
+
+**Open:** Ian's round 2 play-test. The round 1 JSON was not in the repo or in Downloads,
+Desktop or Documents; if Ian still has it, it belongs in `docs/playtests/2026-12-23-ian.json`.
+
+### 2026-12-23 — par corrected (branch `search-generator`): NOT merged, NOT deployed
+***The live site shows the old numbers until this ships.*** Table, method and timings:
+**`GENERATOR_AUDIT.md` §10**.
+
+**Verified:**
+- Before, a shorter route than par existed on 53 / 47 / 99 / 100 of 100 easy / medium /
+  hard / extreme puzzles. Now a much longer search beats par on 0 / 0 / 0 / 3 of the same
+  puzzles, by one move, and on 0 / 0 / 1 / 2 of the 400 in `par.verify.ts`.
+  Median extreme par: 26 → 17.
+- Only par moved: the same random seed gives the same boards and racks as before.
+- Every solution is ranked (up to 100; the most any puzzle had was 81, so the cap was
+  never reached), then the best 16 get a full search.
+- `planSetGoal` was improved too (a small reward for goal cells on occupied cells, less
+  heat): one run now finds the best medium runs-to-groups route about 74% of the time, not 28%.
+
+**Do not break:** a new builder needs no par code; `generatePuzzle` sets it. `drawPuzzle` is
+the same puzzle with the builder's number and no search (~0.3 s cheaper): only for harnesses
+that draw hundreds of puzzles and never look at par.
+
+**Open:**
+- Par is still an upper bound. Extreme red herring is the least certain (off by one on 1 of
+  18 here, 3 of 100 extreme puzzles in another sample).
+- Generating takes longer: p50 / p95 306 / 324 ms at easy (was 2 / 4) to 312 / 444 ms at
+  extreme. With the CPU slowed 4x, like a cheap phone, New blocks for 0.9 to 1.7 s. If that
+  is felt, move it to a worker or do fewer searches at easy.
+- Puzzles already saved in a Library keep their old par.
+- Difficulty tuning done by par (the tier tables, the trap variants) used the old numbers.
+
+### 2026-12-23 — play-test round 1 (branch `search-generator`): NOT merged, NOT deployed
+**Start it:** `npm run dev`, then http://localhost:5173/puzzikub/?playtest=1
+12 puzzles in random order: 4 search hard, 4 search extreme, 4 shipped extreme. Source,
+tier and par stay hidden until the three questions are answered. Progress lives in
+`localStorage['puzzikub_playtest']`, per browser and per address.
+
+**Verified (harness 36/0; browser 32/0 desktop, 30/0 at 390px):**
+- Solve, give up, refresh mid-puzzle (same tiles, moves, undo history and clock), copy
+  part-way, copy without `navigator.clipboard`, start over. Hidden-tab time is not counted.
+- No source, tier or par in the page text or HTML before a puzzle is rated.
+- Without the flag the page's HTML is identical to the previous commit at 22 compared
+  steps (same random numbers), and screenshots differ only by render noise.
+- `localFlipRows` (in `difficultyProxy.ts`): above 0 in 37% of 150 search hard and 45% of
+  150 search extreme puzzles; 32% and 43% of 600 each. Recorded, never filtered on.
+
+**Reading the results:**
+- ***A session started before par was corrected (2026-12-23, see above) keeps the old par***
+  on its 4 "Normal mix" puzzles: about 10 moves too high, so "under par" there says
+  nothing. Its search puzzles are fine. Compare with a par recomputed from the exported
+  board and rack (`shortestRoute`). In a new session par means the same for all 12.
+- `moves` and `undos` are since the last reset, as on screen; `movesAllAttempts` and
+  `undosAllAttempts` cover the whole puzzle.
+- `measures.solutions` above 1 (some shipped puzzles): the row measures compare the board
+  with one of the solutions only.
+
+**Open:** whether `localFlipRows` goes with lower hardness
+ratings.
+
+### 2026-12-23 — search generator (branch `search-generator`, off `main` d79e741): NOT merged, NOT deployed
+Numbers, method and printed puzzles: **`GENERATOR_AUDIT.md` §9** (§8 = the first version).
+***No person has tested the difficulty. Every score below is a proxy.***
+
+**Verified (real output, 200 puzzles per tier):**
+- `?forceArchetype=search` (hard N=8 K=3, extreme N=10 K=4, null elsewhere) opens on
+  hard. The normal starting tier is still easy. No probability band: players never get one.
+- **No free rack tiles, and at least 4 (hard) / 5 (extreme) starting rows must be split.**
+  Before: 86% / 90% of puzzles had a free tile, and most needed 3 or fewer splits.
+- Careful-player median 63.5 / 120.3 (was 44.3 / 90.0), par 8-20 / 10-24, p95 377 / 379 ms,
+  200 of 200 shapes different, trick solves none, one solution each.
+- `hardestBoard` compares EVERY rack and board of a goal in one exact-cover search; it
+  matches brute force. `M` (60) is the difficulty lever, then `minSplit`.
+- Runs must read ascending on the board. Laying a run out of order used to beat par on
+  about half of these puzzles; now such a route does not win.
+- Par is replayed through the real reducer for every puzzle. It is an upper bound.
+
+**Do not loosen:**
+- The generator gates on `solvedByTrick(bag, 2)`, which also lets a value with six or more
+  tiles become two groups. The literal rule missed about one in eight.
+- `maxShared` (at most 30% of rows already final) is NOT redundant with the split minimum:
+  without it about half of the hard boards broke it.
+
+**Open:**
+- What makes a search puzzle hard: round 1 did not show it, round 2 (above) asks again.
+- Merging with `generator-uniqueness-tiers`: its par bands (17-24, 25-32) would refuse most
+  search puzzles. Already copied from it: `playReducer.ts`, the `partitionCount` fix, the
+  ascending rule, the memo-key fix, the sticky rack.
+- At 100% on a phone the rack is always on screen, but on boards of 10+ rows the last rows
+  and the Undo / Reset / New buttons need a page scroll. 75% fits up to 12 rows.
+
 ### 2026-11-11 — repo polish (branch `repo-polish`): merged and deployed
 - **README.md is real**, replacing the Vite template. Every claim was taken from
   the repo. Its quick-start was run literally in a fresh clone: install, build,
@@ -1010,6 +1332,7 @@ Full numbers, method and the ranked open leads are in **`GENERATOR_AUDIT.md`**.
   (`verifyEngine` and `pairingMin` were changed to retry for this reason).
 - **Deliberate par recalibration: extreme runs-to-groups is L=8 / rack 5 /
   par 23** (was L=7 / par 20, identical to hard). 10×10 grid. No other par moved.
+  *(Builder number; displayed par is now 17.)*
 - Harnesses: eleven, 358 checks, 0 failures; `npm run build` clean;
   `verify:mobile` 120/0.
 
@@ -1052,8 +1375,8 @@ Seven archetypes ship: `groups-to-runs`, `runs-to-groups`, the trap layers
 deduction layers `cut-point` (par 12) and `chain` (par 9). The two medium layers
 share one probability roll so they stay disjoint.
 
-**Both deduction archetypes are structurally LOW-PAR** (9-12 vs medium's base
-16) for the same reason: a valid starting board is necessarily close to the
+**Both deduction archetypes are structurally LOW-PAR** (9-12 vs 12-15 for medium's base,
+as displayed) for the same reason: a valid starting board is necessarily close to the
 goal, so `fixed` is high. Their difficulty is reasoning, not move count. If par
 ever needs to represent them better, that is a difficulty-metric change, not a
 construction bug.
@@ -1067,7 +1390,8 @@ cells, so players can reach it. One move therefore relocates one tile
 (empty target) or two (occupied target). Every cost/move-count claim in
 src/lib/ depends on this.
 
-`optimalMoves` = `planColorRunGoal()` in archetypes.ts. For a goal
+The builder's `minMoves` = `planColorRunGoal()` in archetypes.ts (until 2026-12-23 this
+was also `optimalMoves`, the par on screen). For a goal
 layout (injective tile→cell), the misplaced board tiles form a
 functional graph whose components are simple paths and simple cycles, so
 
@@ -1106,7 +1430,9 @@ its own `runsToGroupsParamsFor` table in archetypes.ts, separate from
 `paramsFor` (which still governs `groups-to-runs` only). Par for this
 direction is exactly `3L + rackSize - 6` (measured, not assumed) — a
 deterministic function of (L, rackSize), still zero variance within a
-difficulty, but now tuned to land in the same range as `groups-to-runs`:
+difficulty, but now tuned to land in the same range as `groups-to-runs`
+(*builder numbers; the tuning compared two overestimates. Displayed medians are 11/14/14/17
+against 10/12/16/19*):
 
 | diff | L | rackSize | par | groups-to-runs avg (measured) |
 |---|---|---|---|---|
