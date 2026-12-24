@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef, useContext } from 'react'
 import { usePlayState } from '../hooks/usePlayState'
 import { useDrag } from '../hooks/useDrag'
-import { usePlaytest } from '../hooks/usePlaytest'
+import { usePlaytest, type Playtest } from '../hooks/usePlaytest'
 import { nextPuzzle } from '../lib/bank'
 import { generatePuzzle, isForceType } from '../lib/generator'
 import { playtestRound } from '../lib/playtest'
@@ -17,6 +17,16 @@ import { ConfirmBtn, PlaytestPanel, PlaytestSessions } from '../components/Playt
 import type { Screen, Difficulty, Grid, Puzzle, Tile, DragSrc } from '../types'
 import type { DropTarget } from '../hooks/usePlayState'
 import { TileStyleContext } from '../lib/themes'
+
+/**
+ * The play-test is for `npm run dev` only. Its boards are spoilers and nobody else needs
+ * them, so the production build must drop all of it. That works because the build replaces
+ * import.meta.env.DEV by false: use this constant wherever playtest code is mentioned.
+ * scripts/verify-bundle.mjs checks the result.
+ */
+const DEV = import.meta.env.DEV
+const NO_PLAYTEST = { on: false, playing: false, boardVisible: true, scale: (setting: BoardScale) => setting } as Playtest
+const usePlaytestInDev = DEV ? usePlaytest : (): Playtest => NO_PLAYTEST
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard', 'extreme']
 const CONFETTI_COLORS = ['#A32D2D', '#185FA5', '#BA7517', '#222222']
@@ -129,8 +139,8 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
    * happened (lib/playtest.ts). Read once on mount like the flag above, linked
    * from nowhere, and it wins over ?forceArchetype. A Library puzzle opens as usual.
    */
-  const [round] = useState(() => typeof window !== 'undefined' && !savedPuzzle ? playtestRound(window.location.search) : null)
-  const playtest = usePlaytest(round, play)
+  const [round] = useState(() => DEV && !savedPuzzle ? playtestRound(window.location.search) : null)
+  const playtest = usePlaytestInDev(round, play)
   const boardScale = playtest.scale(scaleSetting)
   const frozen = playtest.on && !playtest.playing
 
@@ -386,7 +396,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
       <div style={{ maxWidth: 720, margin: '0 auto', padding: '0 20px' }}>
 
-        {playtest.on && <PlaytestPanel pt={playtest} reducedTo={boardScale < scaleSetting ? boardScale : null} />}
+        {DEV && playtest.on && <PlaytestPanel pt={playtest} reducedTo={boardScale < scaleSetting ? boardScale : null} />}
 
         {/* Difficulty pills */}
         {!playtest.on && <div style={{ display: 'flex', gap: 8, margin: '16px 0' }}>
@@ -490,7 +500,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
             {!frozen && <div style={{ display: 'flex', gap: 20, margin: '12px 0' }}>
               <HoverBtn onClick={undo} disabled={moves === 0}>Undo</HoverBtn>
               <HoverBtn onClick={playtest.on ? playtest.reset : reset}>Reset</HoverBtn>
-              {playtest.on
+              {DEV && playtest.on
                 ? <ConfirmBtn label="Give up" confirm="Give up for good?" onConfirm={playtest.giveUp} />
                 : <HoverBtn onClick={() => generate(diff)}>New</HoverBtn>}
             </div>}
@@ -500,7 +510,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
             </div>
           </>
         )}
-        {playtest.on && <PlaytestSessions pt={playtest} />}
+        {DEV && playtest.on && <PlaytestSessions pt={playtest} />}
       </div>
 
       {drag && <DragPreview drag={drag} tileStyle={tileStyle} scale={boardScale} />}

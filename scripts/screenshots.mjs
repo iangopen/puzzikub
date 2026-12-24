@@ -5,6 +5,9 @@
  *   desktop.png  hard puzzle, default theme, 1280x860
  *   phone.png    easy puzzle, 390x844 phone viewport (touch emulation)
  *   neon.png     extreme puzzle, 1280x1000, Neon preset (animated DarkVeil background)
+ *   easy-desktop, medium-desktop, easy-phone, medium-phone.png   the two smaller tiers
+ *
+ * They show stored puzzles of normal play (bank.ts), a random one each time.
  */
 import { writeFileSync, mkdirSync, statSync } from 'node:fs'
 import { launch, sleep } from './lib/cdp.mjs'
@@ -22,15 +25,21 @@ async function shot(page, file) {
 const srv = await startServer()
 const page = await launch()
 try {
+  const take = async (diff, file) => {
+    await openPlay(page, srv.url, { diff })
+    await sleep(500)
+    await shot(page, file)
+  }
   await page.setViewport({ width: 1280, height: 860 })
-  await openPlay(page, srv.url, { diff: 'hard' })
-  await sleep(500)
-  await shot(page, 'desktop.png')
+  await take('hard', 'desktop.png')
+  await page.setViewport({ width: 1280, height: 720 })
+  await take('easy', 'easy-desktop.png')
+  await take('medium', 'medium-desktop.png')
 
   await page.setViewport({ width: 390, height: 844, mobile: true, touch: true, dpr: 2 })
-  await openPlay(page, srv.url, { diff: 'easy' })
-  await sleep(500)
-  await shot(page, 'phone.png')
+  await take('easy', 'phone.png')
+  await take('easy', 'easy-phone.png')
+  await take('medium', 'medium-phone.png')
 
   await page.setViewport({ width: 1280, height: 1000 })
   await openPlay(page, srv.url, {

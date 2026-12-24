@@ -52,6 +52,9 @@ try {
       ck.ok(`${d}: par shown`, /^\d+$/.test(s.par ?? ''), `par ${s.par}`)
     } catch (e) { ck.crash(d, e) }
   }
+  await page.navigate(`${url}?playtest=3`)
+  await waitForBoard(page)
+  ck.ok('?playtest=3 opens the normal game', await page.eval(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'extreme') && /par:/.test(document.body.innerText)))
   ck.ok('no console errors', errors.length === 0, errors.join(' | '))
   ck.ok('no page exceptions', page.exceptions.length === 0, page.exceptions.join(' | '))
 } finally {

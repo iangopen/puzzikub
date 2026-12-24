@@ -2,9 +2,9 @@
 
 Puzzikub is a single-player tile puzzle inspired by Rummikub: every puzzle starts
 from a valid board and a small rack, and you clear the rack by rearranging the
-board into new valid sets. It comes with 435 stored puzzles, each in up to 48
-versions and each with a par. Puzzikub is an independent fan project and is **not affiliated
-with or endorsed by** the makers of Rummikub.
+board into new valid sets. It comes with 600 stored puzzles in four
+difficulties, each in up to 48 versions and each with a par. Puzzikub is an independent
+fan project and is **not affiliated with or endorsed by** the makers of Rummikub.
 
 **Play it: [iangopen.github.io/puzzikub](https://iangopen.github.io/puzzikub/)**
 
@@ -28,7 +28,19 @@ with or endorsed by** the makers of Rummikub.
 - **Par** is the length of the shortest solution a search found. It
   is a target, not a proven minimum. Undo and Reset are always
   available.
-- Four difficulties: easy, medium, hard and extreme.
+
+### The four tiers
+
+| | Sets in the solution | Rack | Sets to break up | Looking ahead |
+|---|---|---|---|---|
+| Easy | 4 or 5 | 2 tiles | 1 or 2 | one step |
+| Medium | 6 or 7 | 3 tiles | 3 or more | one step, sometimes two |
+| Hard | 10 | 4 tiles | 5 or more | two steps, several times |
+| Extreme | 14 | 6 tiles | 7 or more | three or four steps |
+
+*Looking ahead* is how many steps a computer has to try out in its head before it can
+rule out all but one place for a tile. These numbers describe the puzzles. Whether they
+match how hard a puzzle feels has not been tested with enough players to say.
 
 | Phone (touch) | Neon theme |
 |---|---|
@@ -36,10 +48,8 @@ with or endorsed by** the makers of Rummikub.
 
 ## Features
 
-- **Stored puzzles** in four tiers. Easy and medium come from several construction
-  "archetypes". Hard and extreme were found by a long search, which kept only
-  puzzles where you have to look several steps ahead. You see each puzzle once
-  before any comes back.
+- **600 stored puzzles**, 150 in each tier, and no two alike even if you ignore colours,
+  mirroring and where the sets stand. You see each puzzle once before any comes back.
 - **Five theme presets** (Minimalist, Glass, Wood, Neon, Paper), light and dark
   mode, sound effects (Web Audio synthesis) and a board-size setting
   (50% to 125%).
@@ -68,6 +78,23 @@ npm run build      # type-check + production build into dist/
 npm run preview    # serve dist/ at http://localhost:4173/puzzikub/
 ```
 
+## How the puzzles are made
+
+The puzzles are made ahead of time by a search, not from templates, and stored with the
+game (`src/lib/bank/`):
+
+1. Draw random runs and groups until their tiles can be split into valid sets in exactly
+   one way.
+2. Drop the puzzle if one simple recipe solves it, or if it needs more or less looking
+   ahead than its tier allows.
+3. Choose the rack and the starting board together, so that several of the sets on the
+   board have to be broken up and no rack tile simply completes a set.
+4. Lay the board out for wide and for narrow screens, and search for the shortest solution
+   of each. That is par.
+
+When you press New, the game picks a puzzle you have not seen, swaps the colours around and
+sometimes mirrors it.
+
 ## How the engine is verified
 
 All game logic lives in `src/lib/` as plain TypeScript with no React, so it can
@@ -82,10 +109,9 @@ be checked directly. Every puzzle must pass four rules:
    does **not** win.
 
 Standalone check scripts (no test framework) re-verify these rules on every
-stored puzzle and on freshly generated ones. They also confirm that each trap really is a dead
-end, that par is reached by a simulated playthrough and rarely beaten by a much longer
-search, and that the solver agrees with
-an independent second solver. Browser checks drive a real headless Chrome
+stored puzzle and on freshly generated ones. They also confirm that every stored puzzle has
+exactly one solution, that its par is reached by a simulated playthrough and rarely beaten
+by a much longer search, and that the solver agrees with an independent second solver. Browser checks drive a real headless Chrome
 through the Chrome DevTools Protocol, including genuine touch events.
 
 ```sh

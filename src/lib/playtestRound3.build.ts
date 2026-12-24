@@ -10,7 +10,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { toPuzzle, gridText, rackText } from './bank'
-import { bagOf, DEEP, deepInEveryForm, round3Problems, findRoute } from './bankRules'
+import { bagOf, findRoute, round3Problems, RULES, searchParams, stepProblems } from './bankRules'
 import { children, PROCESSES } from './childJobs'
 import { carefulPlayerCost, lookaheadGrade, shapeSig } from './difficultyProxy'
 import { onWideBoard } from './generator'
@@ -20,7 +20,7 @@ import { ROUND3 } from './playtestRound3'
 import { drawCandidate, finishCandidate } from './searchGenerator'
 
 const SECONDS = 60
-const RULE = DEEP.extreme!
+const RULE = RULES.extreme
 interface Found { n: string; r: string; shape: string; high: boolean; tiles: number; split: number; careful: number }
 
 /** In a child: puzzles of both groups, about as many of each as the rarer one allows. */
@@ -29,9 +29,9 @@ function search(): Found[] {
   const end = Date.now() + SECONDS * 1000
   for (let i = 0; Date.now() < end; i++) {
     const high = i % 25 !== 0
-    const c = drawCandidate({ ...RULE, M: 1 }, bag => {
+    const c = drawCandidate(searchParams(RULE), bag => {
       const { grade } = lookaheadGrade(bag)
-      return high ? grade >= 3 && grade <= 4 && deepInEveryForm(bag, RULE) : grade === 2
+      return high ? grade >= 3 && grade <= 4 && stepProblems(bag, RULE).length === 0 : grade === 2
     })
     const p = c && finishCandidate(c)
     if (p) out.push({ n: gridText(p.grid), r: rackText(p.rack), shape: shapeSig(p.grid, p.rack), high, tiles: p.allTiles.length, split: p.split, careful: carefulPlayerCost(p.allTiles, 1000).mean })

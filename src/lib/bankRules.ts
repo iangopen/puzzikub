@@ -9,19 +9,37 @@ import { boardWork, idxOf, lookaheadGrade, onePartition, partitionCount, rowSets
 import { shortestRoute } from './generator'
 import type { Drop } from './mixedGoalPlanner'
 import { toEntry, type Stored } from './playtestRound2'
-import { maxShared, replay } from './searchGenerator'
+import { maxShared, replay, type SearchParams } from './searchGenerator'
 import { boardSets, validateGrid } from './validator'
 import routes from './bank/routes.json'
 
-/** Hard and extreme: the size, and `steps` steps at `grade` or above. */
-export interface DeepRule { N: number; K: number; minSplit: number; grade: number; steps: number }
-export const DEEP: Partial<Record<Difficulty, DeepRule>> = {
-  hard: { N: 10, K: 4, minSplit: 5, grade: 2, steps: 3 },
-  extreme: { N: 14, K: 6, minSplit: 7, grade: 3, steps: 2 },
+/** What makes a puzzle belong to its tier. The pairs are [least, most]. */
+export interface TierRule {
+  /** Sets in the solution: any of these. */
+  N: number[]
+  /** Tiles on the rack. */
+  K: number
+  /** Starting rows that must be broken. */
+  split: [number, number]
+  /** Highest lookahead grade. */
+  highest: [number, number]
+  /** Steps at `grade` or above. */
+  deep: { grade: number; steps: [number, number] }
 }
-/** Puzzles per tier. 100 easy and 100 medium were wanted, but the templates have no more
- * than these with one solution, counting the 48 forms of a puzzle as one (168,000 draws). */
-export const COUNT: Record<Difficulty, number> = { easy: 37, medium: 98, hard: 150, extreme: 150 }
+/** Easy never needs more than one step of looking ahead, and never more than two rows
+ * broken, so that every medium puzzle asks for more. */
+export const RULES: Record<Difficulty, TierRule> = {
+  easy: { N: [4, 5], K: 2, split: [1, 2], highest: [1, 1], deep: { grade: 2, steps: [0, 0] } },
+  medium: { N: [6, 7], K: 3, split: [3, Infinity], highest: [1, 2], deep: { grade: 2, steps: [0, 2] } },
+  hard: { N: [10], K: 4, split: [5, Infinity], highest: [2, Infinity], deep: { grade: 2, steps: [3, Infinity] } },
+  extreme: { N: [14], K: 6, split: [7, Infinity], highest: [3, Infinity], deep: { grade: 3, steps: [2, Infinity] } },
+}
+/** Puzzles per tier. */
+export const COUNT = 150
+const within = (n: number, [least, most]: [number, number]): boolean => n >= least && n <= most
+/** For drawCandidate: one of the tier's sizes, at random. */
+export const searchParams = ({ N, K, split }: TierRule): SearchParams => ({ N: N[Math.floor(Math.random() * N.length)], K, minSplit: split[0], M: 1 })
+
 /** Route searches for par, 16 times what the live generator does. A quarter of this left par
  * one too high on 16 of 870 boards. */
 export const PAR_SEARCHES = 256
@@ -29,22 +47,24 @@ export const PAR_SEARCHES = 256
 export const bagOf = (p: Pick<Puzzle, 'grid' | 'rack'>): Tile[] => [...p.grid.flat().filter((t): t is Tile => t !== null), ...p.rack]
 export const highest = (steps: number[]): number => steps.reduce((g, n, i) => (n > 0 ? i : g), 0)
 
-/** The same for all 48 forms of a puzzle and different for any other puzzle, wherever its
- * sets stand. Stricter than shapeSig, which also ignores a shift of all the numbers. */
-export function puzzleKey(p: Pick<Puzzle, 'grid' | 'rack'>): string {
-  const sets = boardSets(p.grid)
-  const text = (ts: Tile[], f: Form): string => [...rackText(ts.map(t => formTile(t, f)))].sort().join('')
-  return FORMS.map(f => `${sets.map(x => text(x, f)).sort().join('/')}|${text(p.rack, f)}`).sort()[0]
-}
-
 /**
- * Does the bag need at least `steps` steps at `grade` or above, whichever form it is served
- * in? The highest grade is the same in all 48, but the NUMBER of steps depends a little on
- * which of several forced tiles is taken first, so every form is asked.
+ * Do the lookahead steps fit the tier, whichever form the puzzle is served in? The highest
+ * grade is the same in all 48, but the NUMBER of steps depends a little on which of several
+ * forced tiles is taken first, so every form is asked. Says what is wrong in the first form
+ * that does not fit; the first is the puzzle as it stands.
  */
-export function deepInEveryForm(bag: Tile[], { grade, steps }: Pick<DeepRule, 'grade' | 'steps'>): boolean {
-  const deep = (b: Tile[]): boolean => lookaheadGrade(b).steps.slice(grade).reduce((a, n) => a + n, 0) >= steps
-  return deep(bag) && FORMS.every(f => deep(bag.map(t => formTile(t, f))))
+export function stepProblems(bag: Tile[], { highest: grades, deep }: TierRule, forms = FORMS): string[] {
+  for (const f of forms) {
+    const { steps } = lookaheadGrade(bag.map(t => formTile(t, f)))
+    const n = steps.slice(deep.grade).reduce((a, b) => a + b, 0)
+    const out = [
+      ...(within(highest(steps), grades) ? [] : ['its highest grade is outside its tier']),
+      ...(n < deep.steps[0] ? ['too few deep steps'] : []),
+      ...(n > deep.steps[1] ? ['too many deep steps'] : []),
+    ]
+    if (out.length) return out
+  }
+  return []
 }
 
 /** A route in par for the wide and for the narrow board of every stored puzzle, in the order
@@ -66,7 +86,7 @@ export const findRoute = (p: Puzzle): Drop[] | null => shortestRoute(p, undefine
 export function boardProblems(plain: Puzzle, form: Form | null, route: Drop[] | null, grade: number): string[] {
   const p = form ? inForm(plain, form) : plain
   const { grid, rack, diff } = p
-  const rule = DEEP[diff]
+  const rule = RULES[diff]
   const bag = bagOf(p)
   const goal = onePartition(bag)
   if (!goal) return ['no solution']
@@ -84,15 +104,14 @@ export function boardProblems(plain: Puzzle, form: Form | null, route: Drop[] | 
     [!still.win && !still.exhausted, 'can be won without moving a board tile'],
     [!!end?.won && drops?.length === p.optimalMoves && end.moves === p.optimalMoves, 'par is not reached by replay'],
     [highest(lookaheadGrade(bag).steps) === grade, 'the stored grade is wrong'],
-  ]
-  if (rule) rules.push(
     [!solvedByTrick(bag) && !solvedByTrick(bag, 2), 'the three-rule trick solves it'],
     [work.free === 0, 'a rack tile finishes a standing row'],
-    [work.split >= rule.minSplit, 'too few rows to split'],
-    [finished <= maxShared(rule.N), 'too many rows are finished already'],
+    [work.split >= rule.split[0], 'too few rows to split'],
+    [work.split <= rule.split[1], 'too many rows to split'],
+    [finished <= maxShared(goal.length), 'too many rows are finished already'],
     [!formsValidSetAlone(rack), 'the rack is a set by itself'],
-    [goal.length === rule.N && rack.length === rule.K, 'not the size of its tier'],
-  )
+    [rule.N.includes(goal.length) && rack.length === rule.K, 'not the size of its tier'],
+  ]
   return rules.filter(([ok]) => !ok).map(([, why]) => why)
 }
 
@@ -104,8 +123,7 @@ export function problems(s: StoredPuzzle, diff: Difficulty, routes: Routes, form
   if (tiles(wide) !== tiles(narrow)) out.push('the two boards have different tiles')
   for (const [i, p] of [wide, narrow].entries())
     for (const f of [null, ...forms]) out.push(...boardProblems(p, f, routes[i], highest(s.g)))
-  const rule = DEEP[diff]
-  if (rule && !deepInEveryForm(bagOf(wide), rule)) out.push('too few deep steps')
+  out.push(...stepProblems(bagOf(wide), RULES[diff]))
   return [...new Set(out)]
 }
 
@@ -116,7 +134,7 @@ export function round3Problems(s: Stored): string[] {
   const { steps, grade } = lookaheadGrade(bag)
   const out = boardProblems(puzzle, null, findRoute(puzzle), s.measures.grade ?? -1)
   if (s.measures.gradeSteps?.join() !== steps.join()) out.push('its stored measures belong to another board')
-  if (s.group === 'grade 2' ? grade !== 2 : grade < 3 || grade > 4 || !deepInEveryForm(bag, DEEP.extreme!)) out.push('its group does not fit its grade')
+  if (s.group === 'grade 2' ? grade !== 2 : grade < 3 || grade > 4 || stepProblems(bag, RULES.extreme).length > 0) out.push('its group does not fit its grade')
   return out
 }
 

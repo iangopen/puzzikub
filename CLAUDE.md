@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-23 — on branch `deep-puzzles` (off `board-layout`, NOT merged, NOT deployed): normal play is served from a bank of stored puzzles, graded by how far ahead a player must look. Play-test round 3, `?playtest=3` (dev only), is ready for Ian. The live site has none of this.*
+*Last updated: 2026-12-24 — on branch `search-tiers` (off `deep-puzzles`; pull request into main open, NOT merged, NOT deployed): all four tiers are served from 600 stored search puzzles, and the play-test is no longer in the production build. The live site has none of this.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,7 +16,7 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 19 engine harnesses + verify:mobile, :library, -par, -board, -bank  (~10 min)
+npm run verify        build + lint + verify-bundle + 19 engine harnesses + verify:mobile, :library, -par, -board, -bank  (~10 min)
 npm run verify:full   the same + valueGroupPlanner                                  (~12 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
@@ -215,7 +215,7 @@ far above the shortest win. The displayed par is an **upper bound** too, a much 
 winning layout. Full-win BFS is infeasible at real tile counts. Player-facing UI
 says "par", never "optimal".
 
-### 4. The archetypes now shipping
+### 4. The archetypes (NOT in normal play since `search-tiers`: only ?forceArchetype=, play-test 1 and harnesses)
 *Builder par by tier / then the par displayed since 2026-12-23 (median).*
 
 | archetype | tiers | builder par | displayed | mechanic |
@@ -844,13 +844,15 @@ src/lib/playtestRound3.ts    round 3, the same way: playtestRound3.json (SPOILER
 ```
 **Touching sets and the wide board in a browser — `node scripts/verify-board.mjs`** (13 checks by
 mouse, 13 by touch at 390px; part of `npm run verify`; `SHOTS=1` saves screenshots).
-**Stored puzzles in a browser — `node scripts/verify-bank.mjs`** (18 checks: hard and extreme won in
-par by mouse and touch, New 20 times per tier without a repeat, its time with a slow CPU; part of
-`npm run verify`).
+**Stored puzzles in a browser — `node scripts/verify-bank.mjs`** (27 checks: every tier won in par by
+mouse and touch, New 20 times per tier without a repeat, its time with a slow CPU, the Library's
+Generate buttons; part of `npm run verify`).
+**What the production build contains — `node scripts/verify-bundle.mjs`** (8 checks on dist/: all
+stored puzzles in it, no routes, no play-test and none of its boards; part of `npm run verify`).
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
 LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
-**Deployed-site smoke test — `npm run verify:live [url]`** (14 checks,
+**Deployed-site smoke test — `npm run verify:live [url]`** (15 checks,
 `scripts/verify-live.mjs`, default URL = the live site). Run it after every
 `npm run deploy`. It is committed on purpose: two sessions lost a throwaway version.
 
@@ -900,7 +902,7 @@ src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier 
                                           Arg = another first seed)
 src/lib/lookahead.verify.ts          13   (lookaheadGrade vs a literal version, step by step, and vs the
                                           only solution, on 300 puzzles; ~7 s)
-src/lib/bank.verify.ts               47   (EVERY stored puzzle, both boards, as stored and in 5 forms;
+src/lib/bank.verify.ts               56   (EVERY stored puzzle, both boards, as stored and in 5 forms;
                                           one broken puzzle per rule; serving. ~2 min)
 src/lib/playtest.verify.ts            85   (all rounds, backups; the ten and the six stored puzzles; 4/4/4 split, save and restore, hidden time,
                                           export, localFlipRows on hand-made puzzles)
@@ -919,6 +921,42 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-24 — easy and medium from the search too (branch `search-tiers`, off `deep-puzzles` 80f9fd3): pull request open, NOT merged, NOT deployed
+Tables: **`GENERATOR_AUDIT.md` §14**.
+
+**The four tiers** (`RULES` in bankRules.ts, 150 puzzles each):
+
+| | sets | rack | rows to split | highest grade | steps |
+|---|---|---|---|---|---|
+| easy | 4 or 5 | 2 | 1 or 2 | 1 | |
+| medium | 6 or 7 | 3 | 3 or more | 1 or 2 | at most 2 at grade 2 |
+| hard | 10 | 4 | 5 or more | 2 or more | at least 3 at grade 2 or more |
+| extreme | 14 | 6 | 7 or more | 3 or more | at least 2 at grade 3 or more |
+
+**Verified:** all 600 on both boards, as stored and in 5 random forms: one solution, the trick fails, no
+free rack tile, a tile has to move, par by replay, and the grade limits in all 48 forms. No two
+in a tier share a shape or a starting board. Hard, extreme and round 3 are byte for byte as before.
+
+**Rebuild the bank:** `npx tsx src/lib/bank.build.ts 0.5 easy medium` (4 minutes; other tiers
+and their routes stay as they are) or `npx tsx src/lib/bank.build.ts 12` for all four (about 40
+minutes), then `npx tsx src/lib/bank.verify.ts`. If round 3 is to change too, build it first
+(`playtestRound3.build.ts --replace`): the bank leaves out its six.
+
+**Do not break:**
+- Count shapes with `shapeSig` only. It ignores row order, side, value shift, mirror and colour names.
+  A looser count hid that the old easy tier had 5 shapes on 2 starting boards.
+- In PlayScreen every mention of the play-test goes through `DEV` (import.meta.env.DEV), and
+  the play-test modules do no work when loaded. Otherwise the build keeps them: 16 spoiler
+  boards were in it before. `verify-bundle` fails if that comes back.
+
+**Open:**
+- No person has played the new easy and medium puzzles. The tiers are set by proxies.
+- Easy is much shorter than before: median par 7 (wide) and 5 (narrow), some 3.
+- On the wide board, sets on the right stand against the edge, so adding a higher number means
+  moving the whole set. That is why par is often higher than on the narrow board.
+- ?forceArchetype= still works on the live site, as it always has, so the template code is still in
+  the build. No screen links to it.
+
 ### 2026-12-23 — deeper puzzles from a bank (branch `deep-puzzles`, off `board-layout` d4278ee): NOT merged, NOT deployed
 Tables: **`GENERATOR_AUDIT.md` §13**.
 
@@ -929,18 +967,11 @@ contradiction at level d. No work limit, so a grade is never cut short.
 ***NO PERSON HAS CONFIRMED IT.*** It fits round 1 (templates 1, search puzzles 2), nothing more.
 - The HIGHEST grade is the same in all 48 forms of a puzzle. The NUMBER of steps per grade is not:
   it depends on which of several forced tiles is taken first. So a rule about steps must hold in
-  every form (`deepInEveryForm`).
+  every form (`stepProblems` in bankRules.ts).
 
-**The bank:** easy 37, medium 98, hard 150, extreme 150. Hard is N=10, K=4 with at least 3 steps at
-grade 2 or more; extreme is N=14, K=6 with at least 2 steps at grade 3 or more (62 reach grade 4).
-Each puzzle has a wide and a narrow board, each with its own par, and is served in one of 48 forms.
-The browser remembers what it has seen in `puzzikub_seen`.
-- **Rebuild:** `npx tsx src/lib/bank.build.ts 12` (12 minutes of search and about 25 more for par;
-  tier names after the number redo only those), then `npx tsx src/lib/bank.verify.ts`. If round 3
-  is to change too, build it first (`playtestRound3.build.ts --replace`): the bank leaves out its six.
-- Only 37 easy and 98 medium puzzles exist with one solution, counting the forms of a puzzle as
-  one. More would be recoloured repeats. Groups-to-runs is gone from medium: it always has two solutions.
-- Medium is now 72 cut-point, 24 runs-to-groups and 2 chain, no longer the old mix.
+**The bank:** see the `search-tiers` section above. Each puzzle has a wide and a narrow board, each
+with its own par, and is served in one of 48 forms. The browser remembers what it has seen in
+`puzzikub_seen`.
 
 **Round 3:** http://localhost:5174/puzzikub/?playtest=3 with `npm run dev -- --port 5174 --strictPort`.
 Six N=14, K=6 puzzles, three of highest grade 2 and three of grade 3, matched in pairs on tiles,
@@ -958,7 +989,8 @@ there is no room for a backup, nothing is erased.
 **Open:**
 - Round 3 itself. Six puzzles and one player can show a large effect only.
 - Ian's lost round 2 results cannot be recovered from the app: Start over deleted the only copy.
-- Extreme on a phone has 14 to 17 rows, so the board scrolls at 100%.
+- Extreme on a phone has 14 to 17 rows, so the board scrolls at 100%. On a 390 px screen the seventh
+  column of every narrow board is cut off at 100% too, and has to be panned to. 75% fits.
 
 ### 2026-12-23 — touching sets + wide board (branch `board-layout`, off `search-generator` fdef6ff): NOT merged, NOT deployed
 Table (size, par and timing before and after): **`GENERATOR_AUDIT.md` §12**.

@@ -1,10 +1,10 @@
 /**
  * `node scripts/verify-bank.mjs` — the stored puzzles (src/lib/bank.ts) in a real browser.
- *  - one hard and one extreme puzzle won in par with the mouse, and one by touch on a phone;
- *  - New 20 times on every tier without a repeat (easy has 37 puzzles), nor after a refresh;
+ *  - one puzzle of every tier won in par with the mouse, and one by touch on a phone;
+ *  - New 20 times on every tier without a repeat, nor after a refresh;
  *  - how long New takes with the CPU slowed 4x (p50 / p95 of 40);
  *  - New still works when the browser refuses to store anything;
- *  - the Library's Generate buttons use the bank too.
+ *  - the Library's four Generate buttons use the bank too.
  * SHOTS=<dir> saves a screenshot of each puzzle before it is played.
  */
 import { writeFileSync } from 'node:fs'
@@ -46,7 +46,7 @@ async function win(diff, device) {
 try {
   await page.setViewport({ width: 1280, height: 1100 })
   ck.section('playing')
-  for (const diff of ['hard', 'extreme']) {
+  for (const diff of TIERS) {
     await openPlay(page, srv.url, { diff, scale: 0.75 })
     await sleep(700)
     await win(diff, 'desktop')
@@ -112,19 +112,22 @@ try {
   await openPlay(page, srv.url)
   await clickButton(page, 'Library')
   await page.waitFor(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Extreme'), { label: 'Library' })
-  await clickButton(page, 'Extreme')
-  ck.ok('Generate takes a stored puzzle', await page.eval(async () => {
-    const { BANK, toPuzzle } = await import('/puzzikub/src/lib/bank.ts')
-    const { shapeSig } = await import('/puzzikub/src/lib/difficultyProxy.ts')
-    const p = JSON.parse(localStorage.getItem('puzzikub_library')).find(p => p.generated && p.id.startsWith('gen_'))
-    return BANK.extreme.puzzles.some(s => { const q = toPuzzle(s, 'extreme', true); return shapeSig(q.grid, q.rack) === shapeSig(p.grid, p.rack) && q.optimalMoves === p.optimalMoves })
-  }))
+  for (const diff of TIERS) {
+    await clickButton(page, diff[0].toUpperCase() + diff.slice(1)) // the Generate row comes before the filters
+    ck.ok(`Generate ${diff} takes a stored puzzle`, await page.eval(async diff => {
+      const { BANK, toPuzzle } = await import('/puzzikub/src/lib/bank.ts')
+      const { shapeSig } = await import('/puzzikub/src/lib/difficultyProxy.ts')
+      const p = JSON.parse(localStorage.getItem('puzzikub_library')).at(-1)
+      return p.diff === diff && p.generated && BANK[diff].puzzles.some(s => { const q = toPuzzle(s, diff, true); return shapeSig(q.grid, q.rack) === shapeSig(p.grid, p.rack) && q.optimalMoves === p.optimalMoves })
+    }, diff))
+  }
 
   ck.section('phone, 390 px')
   await page.setViewport({ width: 390, height: 844, mobile: true, touch: true, dpr: 2 })
-  for (const diff of ['hard', 'extreme']) {
-    // Narrow extreme boards have up to 17 rows; the script plays without scrolling.
-    await openPlay(page, srv.url, { diff, scale: 0.5 })
+  for (const diff of TIERS) {
+    // The script plays without scrolling. Narrow extreme boards have up to 17 rows, and at
+    // 100% the seventh column starts at the edge of a 390 px screen (a player pans to it).
+    await openPlay(page, srv.url, { diff, scale: diff === 'easy' || diff === 'medium' ? 0.75 : 0.5 })
     await sleep(700)
     ck.ok(`${diff}: one set per row, seven columns`, (await readState(page)).cols === 7)
     await win(diff, 'phone')

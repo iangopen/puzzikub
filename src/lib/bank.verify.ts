@@ -2,19 +2,20 @@
  * bank.verify.ts — run: `npx tsx src/lib/bank.verify.ts`  (about a minute, on child processes)
  * The stored puzzles of normal play. EVERY one is checked on both boards, as stored and in
  * five random forms: valid start, one solution, no win without moving a tile, the trick
- * fails (hard and extreme), par reached by replay, grade as stored, and the rest of
+ * fails, par reached by replay, grade as stored, and the rest of
  * bankRules.ts. One broken puzzle per rule shows that the rule can refuse. Then serving:
  * the 48 forms, and which puzzles a browser has seen. Prints no boards.
  */
-import type { Difficulty, Puzzle } from '../types'
+import { makeTile, type Difficulty, type Grid, type Puzzle, type Tile } from '../types'
 import { BANK, FORMS, gridText, inForm, nextPuzzle, rackText, SEEN_KEY, toPuzzle, type Bank, type StoredPuzzle } from './bank'
-import { bagOf, boardProblems, COUNT, DEEP, highest, PAR_SEARCHES, problems, puzzleKey, ROUTES } from './bankRules'
+import { bagOf, boardProblems, COUNT, highest, PAR_SEARCHES, problems, ROUTES, RULES, stepProblems } from './bankRules'
 import { children, PROCESSES } from './childJobs'
 import { lookaheadGrade, shapeSig } from './difficultyProxy'
 import { shortestRoute } from './generator'
 import type { Drop } from './mixedGoalPlanner'
+import { boardSets } from './validator'
 
-const TIERS = Object.keys(COUNT) as Difficulty[]
+const TIERS = Object.keys(RULES) as Difficulty[]
 const EXTRA_FORMS = 5
 /** Puzzles per tier whose par is attacked with a search four times as long. */
 const PAR_SAMPLE = 5
@@ -44,8 +45,21 @@ if (WORKER) {
     check('48 different forms', FORMS.length === 48 && new Set(FORMS.map(f => { const q = inForm(p, f); return gridText(q.grid) + rackText(q.rack) })).size === 48)
     const twice = FORMS.filter(f => f.mirror && f.colors.join('') === 'rbak').map(f => inForm(inForm(p, f), f))
     check('mirroring twice gives the same puzzle', twice.length === 1 && gridText(twice[0].grid) === gridText(p.grid) && rackText(twice[0].rack) === rackText(p.rack))
-    check('all forms have one key', new Set(FORMS.map(f => puzzleKey(inForm(p, f)))).size === 1)
-    check('all forms are one shape', new Set(FORMS.map(f => { const q = inForm(p, f); return shapeSig(q.grid, q.rack) })).size === 1)
+    const sig = (q: Pick<Puzzle, 'grid' | 'rack'>): string => shapeSig(q.grid, q.rack)
+    check('all forms are one shape', new Set(FORMS.map(f => sig(inForm(p, f)))).size === 1)
+    // The rest of what a shape ignores, on a puzzle whose values leave room for a shift.
+    const few = toPuzzle(BANK.easy.puzzles.find(s => { const v = bagOf(toPuzzle(s, 'easy', true)).map(t => t.n); return Math.max(...v) < 13 })!, 'easy', true)
+    const up = (t: Tile): Tile => makeTile(t.n + 1, t.c, Number(t.id.split('_')[2]))
+    const same: [string, Pick<Puzzle, 'grid' | 'rack'>][] = [
+      ['rows in another order', { grid: [...few.grid].reverse(), rack: few.rack }],
+      ['sets on the other side of the board', { grid: few.grid.map(r => { const sets = boardSets([r]); const out: Grid[0] = r.map(() => null); let c = 0; for (const set of sets.reverse()) { set.forEach(t => { out[c++] = t }); c++ } return out }), rack: few.rack }],
+      ['one set per row', toPuzzle(BANK.easy.puzzles.find(s => s.w === gridText(few.grid))!, 'easy', false)],
+      ['all numbers one higher', { grid: few.grid.map(r => r.map(t => t && up(t))), rack: few.rack.map(up) }],
+      ['the rack in another order', { grid: few.grid, rack: [...few.rack].reverse() }],
+    ]
+    for (const [what, q] of same) check(`the same shape: ${what}`, sig(q) === sig(few) && gridText(q.grid) + rackText(q.rack) !== gridText(few.grid) + rackText(few.rack))
+    const [first, ...others] = few.rack
+    check('another shape: one rack tile changed', sig({ grid: few.grid, rack: [first.n > 1 ? makeTile(first.n - 1, first.c) : up(first), ...others] }) !== sig(few))
     check('text and back', TIERS.every(d => BANK[d].puzzles.every(s => gridText(toPuzzle(s, d, true).grid) === s.w && gridText(toPuzzle(s, d, false).grid) === s.n && rackText(toPuzzle(s, d, true).rack) === s.r)))
   }
 
@@ -118,9 +132,19 @@ if (WORKER) {
     refused('too many rows are finished already', make(['1r 2r 3r .', '1b 2b 3b .', '9r 9b 9a .', '11k 12k 13k .', '5a 6a 7a .'], '9k'), 0, null)
     const other: StoredPuzzle = { ...stored, n: BANK.hard.puzzles[1].n }
     check('refused: the two boards have different tiles', problems(other, 'hard', ROUTES.hard[0]).includes('the two boards have different tiles'))
-    // A rack of the right size on a hard board, asked for what extreme needs.
-    const shallow = BANK.hard.puzzles.find(s => highest(s.g) === 2)!
-    check('refused: too few deep steps', problems(shallow, 'extreme', ROUTES.hard[BANK.hard.puzzles.indexOf(shallow)]).includes('too few deep steps'))
+    // A hard puzzle, asked for what the other tiers need.
+    const shallow = BANK.hard.puzzles.findIndex(s => highest(s.g) === 2)
+    const as = (diff: Difficulty): string[] => problems(BANK.hard.puzzles[shallow], diff, ROUTES.hard[shallow])
+    check('refused: too few deep steps', as('extreme').includes('too few deep steps'))
+    check('refused: too many deep steps', as('medium').includes('too many deep steps'))
+    check('refused: its highest grade is outside its tier', as('easy').includes('its highest grade is outside its tier'))
+    check('refused: too many rows to split', as('easy').includes('too many rows to split'))
+    // One form that does not fit is enough.
+    const wobbly = BANK.hard.puzzles.map(s => bagOf(toPuzzle(s, 'hard', true))).flatMap(bag => {
+      const steps = FORMS.map(f => lookaheadGrade(inForm({ ...good, grid: [], rack: bag }, f).rack).steps.slice(2).reduce((a, b) => a + b, 0))
+      return Math.max(...steps) > steps[0] ? [{ bag, most: steps[0] }] : []
+    })[0]
+    check('refused: too many deep steps in one of the other forms only', !!wobbly && stepProblems(wobbly.bag, { ...RULES.hard, deep: { grade: 2, steps: [0, wobbly.most] } }).includes('too many deep steps'))
   }
 
   console.log(`\n=== 4. every stored puzzle, on both boards, as stored and in ${EXTRA_FORMS} random forms ===`)
@@ -129,16 +153,17 @@ if (WORKER) {
   for (const diff of TIERS) {
     const of = rows.filter(r => r.diff === diff)
     const bad = of.filter(r => r.bad.length)
-    check(`${diff}: ${of.length} puzzles, ${of.length * 2 * (EXTRA_FORMS + 1)} boards, all good`, of.length === BANK[diff].puzzles.length && of.length === COUNT[diff] && bad.length === 0,
+    check(`${diff}: ${of.length} puzzles, ${of.length * 2 * (EXTRA_FORMS + 1)} boards, all good`, of.length === BANK[diff].puzzles.length && of.length === COUNT && bad.length === 0,
       bad.slice(0, 3).map(r => `${r.k}: ${r.bad.join(', ')}`).join('; '))
     const sampled = of.filter(r => r.sampled)
     const beaten = sampled.filter(r => r.beaten).length
     check(`${diff}: a search four times as long beats par on at most 1 of ${PAR_SAMPLE}`, sampled.length > 0 && beaten <= 1, `${beaten} of ${sampled.length}`)
-    const shapes = new Set(BANK[diff].puzzles.map(s => { const p = toPuzzle(s, diff, false); return shapeSig(p.grid, p.rack) })).size
-    const keys = new Set(BANK[diff].puzzles.map(s => puzzleKey(toPuzzle(s, diff, true)))).size
-    check(`${diff}: no puzzle is a form of another${DEEP[diff] ? ', and no two share a shape' : ''}`, keys === of.length && (!DEEP[diff] || shapes === of.length), `${shapes} shapes`)
+    const plain = BANK[diff].puzzles.map(s => toPuzzle(s, diff, false))
+    const shapes = new Set(plain.map(p => shapeSig(p.grid, p.rack))).size
+    const boards = new Set(plain.map(p => shapeSig(p.grid, []))).size
+    check(`${diff}: no two share a shape or a starting board`, shapes === COUNT && boards === COUNT, `${shapes} shapes, ${boards} boards`)
   }
-  check('hard and extreme hold no template', (['hard', 'extreme'] as const).every(d => BANK[d].puzzles.every(s => s.a === 'search')))
+  check('no template in any tier', TIERS.every(d => BANK[d].puzzles.every(s => s.a === 'search')))
   check('the grade is the one a fresh look gives', TIERS.every(d => BANK[d].puzzles.every(s => lookaheadGrade(bagOf(toPuzzle(s, d, true))).steps.join() === s.g.join())))
 
   console.log(`\n=== SELF-CHECKS: ${passed} passed, ${failed} failed ===`)

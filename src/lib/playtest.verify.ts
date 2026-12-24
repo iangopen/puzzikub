@@ -15,7 +15,7 @@ import { GROUPS, inOrder, problems, round2Entries, SHORTER, STORED, toEntry, typ
 import { BANK, toPuzzle } from './bank'
 import { round3Problems } from './bankRules'
 import { shapeSig } from './difficultyProxy'
-import { alternate, ROUND3, round3Entries, ROUND3_SHAPES } from './playtestRound3'
+import { alternate, ROUND3, round3Entries, round3Shapes } from './playtestRound3'
 import { buildSearchPuzzle } from './searchGenerator'
 import { shortestRoute } from './generator'
 import { INITIAL_PLAY_STATE, playReducer } from './playReducer'
@@ -241,7 +241,7 @@ console.log('\n=== 8. round 3 ===')
   check('every one passes the bank rules, and its group fits its grade', ROUND3.length === 6 && bad.length === 0, bad.join('; ') || '6 of 6')
   check('the wide board', ROUND3.length === 6 && ROUND3.every(p => p.board.every(r => r.split(' ').length === 12)))
   const inBank = new Set(BANK.extreme.puzzles.map(s => { const q = toPuzzle(s, 'extreme', false); return shapeSig(q.grid, q.rack) }))
-  check('none is in the bank, in any form', inBank.size > 0 && ROUND3_SHAPES.length === 6 && ROUND3_SHAPES.every(x => !inBank.has(x)), `${inBank.size} extreme shapes`)
+  check('none is in the bank, in any form', inBank.size > 0 && round3Shapes().length === 6 && round3Shapes().every(x => !inBank.has(x)), `${inBank.size} extreme shapes`)
   if (ROUND3.length) {
     const other = ROUND3[0].group === 'grade 2' ? 'grade 3 or 4' as const : 'grade 2' as const
     check('refused: a puzzle filed under the other grade', round3Problems({ ...ROUND3[0], group: other }).length > 0)

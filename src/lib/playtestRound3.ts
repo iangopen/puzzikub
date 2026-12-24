@@ -14,7 +14,8 @@ import { toEntry, type Stored } from './playtestRound2'
 import stored from './playtestRound3.json'
 
 export const ROUND3 = stored as Stored[]
-export const ROUND3_SHAPES: string[] = ROUND3.map((s, i) => { const { grid, rack } = toEntry(s, i, 3).puzzle; return shapeSig(grid, rack) })
+/** A function, so that the production build can drop this file (scripts/verify-bundle.mjs). */
+export const round3Shapes = (): string[] => ROUND3.map((s, i) => { const { grid, rack } = toEntry(s, i, 3).puzzle; return shapeSig(grid, rack) })
 
 /** One from each list in turn, starting with either. */
 export function alternate<T>(a: T[], b: T[]): T[] {

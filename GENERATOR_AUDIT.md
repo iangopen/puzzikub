@@ -1167,3 +1167,57 @@ improve none of the 270 easy and medium boards, and none of the 5 hard and 5 ext
 | grade 3 or 4 | 3 | 1 / 3 / 0 | 49 | 6 | 8 | 126.1 | 17 |
 | grade 3 or 4 | 3 | 3 / 2 / 0 | 51 | 6 | 8 | 209.8 | 22 |
 | grade 3 or 4 | 3 | 2 / 3 / 0 | 49 | 6 | 7 | 158.5 | 16 |
+
+## 14. Easy and medium from the search (2026-12-24, branch `search-tiers`)
+
+§13.2 is out of date for easy and medium. Those tiers held 37 and 98 template puzzles with 5 and 41
+shapes, and the three-rule trick solved every one.
+
+### 14.1 What the search gives at these sizes
+
+About 48,000 goals per size, 12 processes, 25 s; board and rack from `hardestBoard`, K = 2 (N = 4, 5) or 3.
+
+| N | puzzles | shapes | starting boards | grade 1 | grade 2 | grade 3 |
+|---|---|---|---|---|---|---|
+| 4 | 1,901 | 1,585 | 1,315 | 1,599 | 302 | 0 |
+| 5 | 1,340 | 1,317 | 1,292 | 736 | 604 | 0 |
+| 6 | 1,176 | 1,176 | 1,172 | 707 | 469 | 0 |
+| 7 | 3,390 | 3,390 | 3,390 | 1,681 | 1,703 | 6 |
+
+Only at N = 4 do puzzles start to repeat, so a much bigger easy tier would need larger puzzles.
+
+### 14.2 The stored puzzles
+
+min / median / max. Numbers in brackets count puzzles. None of these scores has been checked on people.
+
+| | easy | medium | hard | extreme |
+|---|---|---|---|---|
+| Count | 150 | 150 | 150 | 150 |
+| Distinct shapes | 150 | 150 | 150 | 150 |
+| Distinct starting boards | 150 | 150 | 150 | 150 |
+| Sets in the solution | 4 (75), 5 (75) | 6 (75), 7 (75) | 10 (150) | 14 (150) |
+| Tiles | 13 / 17 / 23 | 19 / 24 / 31 | 34 / 39 / 44 | 45 / 51 / 61 |
+| Wide board | 3-5 x 12 | 4-5 x 12 | 6-7 x 12 | 8-10 x 12 |
+| Narrow board | 4-7 x 7 | 6-8 x 7 | 10-12 x 7 | 14-17 x 7 |
+| Rack | 2 | 3 | 4 | 6 |
+| Rows to split | 1 / 2 / 2 | 3 / 3 / 6 | 5 / 5 / 10 | 7 / 8 / 14 |
+| Highest grade | 1 (150) | 1 (76), 2 (74) | 2 (141), 3 (8), 4 (1) | 3 (88), 4 (62) |
+| Steps at grade 0 | 0 / 2 / 3 | 0 / 3 / 6 | 0 / 2 / 5 | 0 / 4 / 8 |
+| Steps at grade 1 | 1 / 3 / 5 | 1 / 3 / 6 | 2 / 4 / 7 | 2 / 5 / 9 |
+| Steps at grade 2 | 0 / 0 / 0 | 0 / 0 / 2 | 1 / 3 / 6 | 0 / 3 / 6 |
+| Steps at grade 3 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 2 / 4 |
+| Steps at grade 4 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 1 | 0 / 0 / 3 |
+| Careful player | 0.5 / 3.0 / 12.8 | 1.5 / 7.1 / 37.0 | 13.7 / 42.7 / 158.0 | 43.9 / 249.2 / 5629.0 |
+| Par, wide | 3 / 7 / 13 | 4 / 10 / 17 | 9 / 16 / 26 | 13 / 21 / 34 |
+| Par, narrow | 3 / 5 / 14 | 4 / 9 / 14 | 9 / 15 / 24 | 13 / 19 / 32 |
+| File | 23 kB | 28 kB | 37 kB | 46 kB |
+| New p50 / p95, CPU 4x slower | 32 / 37 ms | 36 / 44 ms | 47 / 54 ms | 57 / 68 ms |
+
+### 14.3 The production build
+
+| | JS | compressed |
+|---|---|---|
+| before | 474,937 bytes | 143,483 |
+| after | 469,017 bytes | 144,318 |
+
+The play-test and its 16 boards are out, 165 more puzzles are in. The routes were never in it.
