@@ -3,7 +3,7 @@
  * Runs the build, every engine harness, and the browser rigs, in sequence,
  * printing each step's pass/fail line and a summary. Exit 1 if anything fails.
  *
- *   npm run verify        build + lint + 17 harnesses + verify:mobile + verify:library + verify-par + verify-board
+ *   npm run verify        build + lint + 19 harnesses + verify:mobile + verify:library + verify-par + verify-board + verify-bank
  *   npm run verify:full   the same plus valueGroupPlanner (~6 min)
  *
  * TWO TRAPS this runner exists to get right (both measured the first time):
@@ -63,9 +63,9 @@ for (const h of SEQUENTIAL) report(await run(h, `npx tsx src/lib/${h}`))
 for (const r of await Promise.all(PARALLEL.map(h => run(h, `npx tsx src/lib/${h}`)))) report(r)
 for (const r of await Promise.all(bg)) report(r)
 // These use most of the cores themselves (child processes), so they run one at a time.
-for (const h of ['touchingSets.verify.ts', 'boardLayout.verify.ts', 'par.verify.ts']) report(await run(h, `npx tsx src/lib/${h}`))
+for (const h of ['lookahead.verify.ts', 'touchingSets.verify.ts', 'boardLayout.verify.ts', 'par.verify.ts', 'bank.verify.ts']) report(await run(h, `npx tsx src/lib/${h}`))
 // Each has its own server and browser, and none has a tight time limit.
-for (const r of await Promise.all(['mobile', 'library', 'par', 'board'].map(s =>
+for (const r of await Promise.all(['mobile', 'library', 'par', 'board', 'bank'].map(s =>
   run(`verify-${s}`, `node scripts/verify-${s === 'mobile' ? 'mobile-all' : s}.mjs`)))) report(r)
 
 const bad = results.filter(r => r.code !== 0)

@@ -256,15 +256,17 @@ function layOut(start: LSet[], rack: LSet, rows: number): { grid: Grid; rack: Ti
   return { grid, rack: shuffle(rack).map(mint) }
 }
 
-interface Candidate { goal: LSet[]; start: Start; score: number }
+export interface Candidate { goal: LSet[]; start: Start; score: number }
 
-/** Steps a-c for one random goal: a surviving candidate, or null. */
-function drawCandidate({ N, K, minSplit }: SearchParams): Candidate | null {
+/** Steps a-c for one random goal: a surviving candidate, or null. `accept` is an extra
+ * demand on the tiles, asked before the slow board search (bank.build.ts). */
+export function drawCandidate({ N, K, minSplit }: SearchParams, accept?: (bag: Tile[]) => boolean): Candidate | null {
   searchStats.goals++
   const goal = drawGoal(N)
   if (!goal) { searchStats.stuck++; return null }
   const bag = goal.flat().map(toTile)
   if (solvedByTrick(bag, 2)) { searchStats.trick++; return null }
+  if (accept && !accept(bag)) return null
   const start = hardestBoard(goal, K, minSplit)
   if (!start) { searchStats.noBoard++; return null }
   searchStats.survivors++
@@ -279,27 +281,33 @@ export function buildSearchPuzzle(params: SearchParams): SearchBuild | null {
   }
   // Hardest first. The next one is only reached if this one is refused.
   for (const c of found.sort((a, b) => b.score - a.score)) {
-    const { grid, rack } = layOut(c.start.sets, c.start.rack, Math.max(params.N, c.start.sets.length))
-    // Cannot happen while a row must be split; kept because it is the rule that matters most.
-    const easy = existsNoRelocationWin(grid, rack)
-    if (easy.win) { searchStats.noRelocationWin++; continue }
-    if (easy.exhausted) { searchStats.relocationBudget++; continue }
-    const goalSets = c.goal.map(s => s.map(toTile))
-    const plan = planSetGoal(grid, rack, goalSets)
-    const end = plan && replay(grid, rack, plan.witness)
-    if (!plan || !end?.won || end.moves !== plan.moves) { searchStats.parReplay++; continue }
-    return {
-      grid,
-      rack,
-      allTiles: [...grid.flat().filter((t): t is Tile => t !== null), ...rack],
-      minMoves: plan.moves,
-      goalSets,
-      witness: plan.witness,
-      split: c.start.split,
-      score: c.score,
-    }
+    const built = finishCandidate(c)
+    if (built) return built
   }
   return null
+}
+
+/** Steps d-e for one candidate: its board and par, or null if it is refused. */
+export function finishCandidate(c: Candidate): SearchBuild | null {
+  const { grid, rack } = layOut(c.start.sets, c.start.rack, Math.max(c.goal.length, c.start.sets.length))
+  // Cannot happen while a row must be split; kept because it is the rule that matters most.
+  const easy = existsNoRelocationWin(grid, rack)
+  if (easy.win) { searchStats.noRelocationWin++; return null }
+  if (easy.exhausted) { searchStats.relocationBudget++; return null }
+  const goalSets = c.goal.map(s => s.map(toTile))
+  const plan = planSetGoal(grid, rack, goalSets)
+  const end = plan && replay(grid, rack, plan.witness)
+  if (!plan || !end?.won || end.moves !== plan.moves) { searchStats.parReplay++; return null }
+  return {
+    grid,
+    rack,
+    allTiles: [...grid.flat().filter((t): t is Tile => t !== null), ...rack],
+    minMoves: plan.moves,
+    goalSets,
+    witness: plan.witness,
+    split: c.start.split,
+    score: c.score,
+  }
 }
 
 /** The builder generator.ts calls. */

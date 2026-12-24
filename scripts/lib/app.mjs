@@ -222,9 +222,11 @@ export const rackPoint = (page, id) => page.eval(id => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
 }, id)
 
-/** The route behind par for the board on screen, from the app's own generator module. */
+/** The route behind par for the board on screen, from the app's own modules: a stored puzzle's
+ * own route (bank.ts), or else the generator's. */
 export const planRoute = page => page.eval(async () => {
   const { shortestRoute } = await import('/puzzikub/src/lib/generator.ts')
+  const { bankRoute } = await import('/puzzikub/src/lib/bankRules.ts')
   const { makeTile } = await import('/puzzikub/src/types.ts')
   const tile = id => { const [n, c, k] = id.split('_'); return makeTile(+n, c, +k) }
   const grid = []
@@ -232,7 +234,8 @@ export const planRoute = page => page.eval(async () => {
     const [r, c] = el.dataset.cell.split(',').map(Number)
     ;(grid[r] ??= [])[c] = el.dataset.tileId ? tile(el.dataset.tileId) : null
   }
-  return shortestRoute({ grid, rack: [...document.querySelectorAll('[data-rack] [data-tile-id]')].map(e => tile(e.dataset.tileId)) })
+  const rack = [...document.querySelectorAll('[data-rack] [data-tile-id]')].map(e => tile(e.dataset.tileId))
+  return bankRoute(grid, rack) ?? shortestRoute({ grid, rack })
 })
 
 /** Play a route with real input, without scrolling. Returns the drops that did not count as one move. */

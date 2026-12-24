@@ -1,10 +1,11 @@
 /**
  * `node scripts/verify-par.mjs` — par on the page (part of `npm run verify`).
- *  - a normal hard puzzle, played with the mouse along the generator's route, ends
+ *  - a normal hard puzzle, played with the mouse along its stored route, ends
  *    in the "perfect" message at the par on screen;
  *  - a puzzle saved in the Library before par was corrected keeps the par it has;
  *  - so does a play-test session that is already under way;
- *  - how long New blocks the page, at full speed and with the CPU slowed 4x.
+ *  - how long the live generator (dev flags, play-test 1) blocks the page, at full speed and
+ *    with the CPU slowed 4x. New itself uses stored puzzles: see verify-bank.mjs.
  *
  * SHOT=<file> saves a screenshot of the win.
  */
@@ -30,7 +31,7 @@ try {
     `par ${par}, planned ${drops.length}, moves ${end.moves}, "${message}"${missed.join(' ')}`)
   if (process.env.SHOT) writeFileSync(process.env.SHOT, Buffer.from((await page.session.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
 
-  ck.section('time to a new puzzle')
+  ck.section('time to generate a puzzle live')
   for (const slow of [1, 4]) {
     await page.session.send('Emulation.setCPUThrottlingRate', { rate: slow })
     const out = {}

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { scaleToFit, wideBoardFits, type BoardScale } from '../lib/boardScale'
 import {
-  ActiveClock, addTime, clearSession, currentEntry, finish, isNewMove, loadSession, makeEntry, newSession, next, ROUNDS,
-  rate, recordPlay, recordReset, reveal, saveSession, shuffledSlots, TICK_MS,
+  ActiveClock, addTime, currentEntry, eraseSession, finish, isNewMove, loadBackups, loadSession, makeEntry, newSession, next, ROUNDS,
+  rate, recordPlay, recordReset, restoreBackup, reveal, saveSession, shuffledSlots, TICK_MS,
   type Entry, type Rating, type Result, type Round, type Session,
 } from '../lib/playtest'
 import { round2Entries } from '../lib/playtestRound2'
+import { round3Entries } from '../lib/playtestRound3'
 import type { usePlayState } from './usePlayState'
 
 /**
- * The play-test (?playtest=1 or 2) around the ordinary play state. All decisions are
+ * The play-test (?playtest=1, 2 or 3) around the ordinary play state. All decisions are
  * in lib/playtest.ts; this only connects them to React, the timer and storage.
  * With `round` null it does nothing at all.
  */
@@ -21,6 +22,7 @@ export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlay
   const [made, setMade] = useState(0)
   const [saved, setSaved] = useState(true)
   const [restarts, setRestarts] = useState(0)
+  const [backups, setBackups] = useState(() => (round === null ? [] : loadBackups(round)))
   const [height, setHeight] = useState(() => window.innerHeight)
   /** Synchronous mirror of `session`: pagehide must save before React would render. */
   const live = useRef<Session | null>(null)
@@ -41,7 +43,7 @@ export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlay
     restore(currentEntry(s).puzzle, s.attempt.play)
   }, [put, restore])
 
-  // Resume the saved session, or take the stored puzzles of round 2, or generate a new set one puzzle per timeout so the
+  // Resume the saved session, or take the stored puzzles of round 2 or 3, or generate a new set one puzzle per timeout so the
   // page can paint its progress in between.
   useEffect(() => {
     if (round === null) return
@@ -50,7 +52,7 @@ export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlay
     const step = (): void => {
       const old = entries.length === 0 ? loadSession(round) : null
       if (old) { show(old); return }
-      if (round === 2) { show(newSession(round2Entries(), undefined, 2)); return }
+      if (round !== 1) { show(newSession(round === 2 ? round2Entries() : round3Entries(), undefined, round)); return }
       const e = makeEntry(slots[entries.length], wideBoardFits(window.innerWidth))
       if (e) entries.push(e)
       setMade(entries.length)
@@ -62,7 +64,7 @@ export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlay
   }, [round, restarts, show])
 
   useEffect(() => {
-    if (round !== 2) return
+    if (round === null || round === 1) return
     const measure = (): void => setHeight(window.innerHeight)
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
@@ -107,24 +109,35 @@ export function usePlaytest(round: Round | null, play: ReturnType<typeof usePlay
   }, [playing, index, update])
 
   return {
-    on, round, session, made, saved, playing,
+    on, round, session, made, saved, playing, backups,
     /** The board stays up while a puzzle is rated, but only moves while it is played. */
     boardVisible: session !== null && session.phase !== 'done',
     giveUp: () => end('gave up'),
-    /** Round 2 has boards of up to 14 rows. All its puzzles are shown at one scale,
+    /** Round 2 has boards of up to 14 rows. All puzzles of a round are shown at one scale,
      * chosen for the tallest, so that tile size does not differ between the groups. */
     scale: (setting: BoardScale): BoardScale =>
-      round === 2 && session ? scaleToFit(Math.max(...session.entries.map(e => e.puzzle.grid.length)), height, setting) : setting,
+      round !== 1 && session ? scaleToFit(Math.max(...session.entries.map(e => e.puzzle.grid.length)), height, setting) : setting,
     reset: () => { update(recordReset); resetPlay() },
     rate: (change: Partial<Rating>) => update(s => rate(s, change)),
     reveal: () => update(reveal),
     next: () => { if (live.current) show(next(live.current)) },
-    startOver: () => {
-      if (round !== null) clearSession(round)
+    /** False = there was no room to save a backup first, so nothing was erased. */
+    startOver: (): boolean => {
+      if (round === null || !live.current || !eraseSession(live.current)) return false
       live.current = null
+      setBackups(loadBackups(round))
       setSession(null)
       setMade(0)
       setRestarts(r => r + 1)
+      return true
+    },
+    /** Swap the session for backup number `i`. False = no room, and nothing changed. */
+    restoreBackup: (i: number): boolean => {
+      const back = round !== null && restoreBackup(round, i, live.current)
+      if (!back) return false
+      setBackups(loadBackups(round))
+      show(back)
+      return true
     },
   }
 }

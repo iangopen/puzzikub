@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo, useRef, useContext } from 'r
 import { usePlayState } from '../hooks/usePlayState'
 import { useDrag } from '../hooks/useDrag'
 import { usePlaytest } from '../hooks/usePlaytest'
+import { nextPuzzle } from '../lib/bank'
 import { generatePuzzle, isForceType } from '../lib/generator'
 import { playtestRound } from '../lib/playtest'
 import { wideBoardFits, type BoardScale } from '../lib/boardScale'
@@ -12,7 +13,7 @@ import { Rack } from '../components/Rack'
 import { DragPreview } from '../components/DragPreview'
 import { NavBar } from '../components/NavBar'
 import { HoverBtn } from '../components/HoverBtn'
-import { ConfirmBtn, PlaytestPanel } from '../components/PlaytestPanel'
+import { ConfirmBtn, PlaytestPanel, PlaytestSessions } from '../components/PlaytestPanel'
 import type { Screen, Difficulty, Grid, Puzzle, Tile, DragSrc } from '../types'
 import type { DropTarget } from '../hooks/usePlayState'
 import { TileStyleContext } from '../lib/themes'
@@ -104,8 +105,8 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
 
   /**
    * DEV-ONLY: ?forceArchetype=decoy|red-herring|composed|cut-point|
-   * pure-groups-to-runs|pure-runs-to-groups pins every generated puzzle to that
-   * variant. Read once on mount, deliberately has NO UI affordance — a normal
+   * pure-groups-to-runs|pure-runs-to-groups generates every puzzle live, as that
+   * variant. Without it puzzles come from the stored bank (lib/bank.ts). Read once on mount, deliberately has NO UI affordance — a normal
    * player browsing the page has no way to discover or trigger it. Anything
    * unrecognised is ignored and generation behaves exactly as it does without
    * the parameter.
@@ -124,7 +125,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
   }, [])
 
   /**
-   * DEV-ONLY: ?playtest=1 or 2 serves a fixed set of puzzles and records what
+   * DEV-ONLY: ?playtest=1, 2 or 3 serves a fixed set of puzzles and records what
    * happened (lib/playtest.ts). Read once on mount like the flag above, linked
    * from nowhere, and it wins over ?forceArchetype. A Library puzzle opens as usual.
    */
@@ -226,7 +227,8 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
     onSavedPuzzleCleared?.()
     setGenFailed(false)
     for (let i = 0; i < 5; i++) {
-      const p = generatePuzzle(d, forceType, wideBoardFits(window.innerWidth))
+      const wide = wideBoardFits(window.innerWidth)
+      const p = forceType ? generatePuzzle(d, forceType, wide) : nextPuzzle(d, wide)
       if (p) {
         loadPuzzle(p); setCurrentPuzzle(p)
         // Console-only confirmation that the forced variant really was built.
@@ -498,6 +500,7 @@ export function PlayScreen({ activeScreen, onNav, soundEnabled, onShowSettings, 
             </div>
           </>
         )}
+        {playtest.on && <PlaytestSessions pt={playtest} />}
       </div>
 
       {drag && <DragPreview drag={drag} tileStyle={tileStyle} scale={boardScale} />}

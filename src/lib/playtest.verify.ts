@@ -1,17 +1,21 @@
 /**
  * playtest.verify.ts — run: `npx tsx src/lib/playtest.verify.ts`
- * The play-test's logic, both rounds: which puzzles, saving, timing, export, and the
- * localFlipRows measure. Prints nothing about the stored round 2 boards, since the
+ * The play-test's logic, all three rounds: which puzzles, saving, timing, export, and the
+ * localFlipRows measure. Prints nothing about the stored round 2 and 3 boards, since the
  * person reading this may be about to play them. The screen itself is checked by scripts/verify-playtest.mjs.
  */
 import { deepStrictEqual } from 'node:assert'
 import { makeTile, type Tile } from '../types'
 import { idxOf, localFlipRows } from './difficultyProxy'
 import {
-  ActiveClock, addTime, clearSession, currentEntry, exportResults, face, finish, isNewMove, loadSession, makeEntry, measure, newSession, next,
+  ActiveClock, addTime, backupKey, clearSession, currentEntry, eraseSession, finishedCount, loadBackups, restoreBackup, exportResults, face, finish, isNewMove, loadSession, makeEntry, measure, newSession, next,
   playtestRound, rate, recordPlay, recordReset, reveal, ROUNDS, roundOf, saveSession, shuffledSlots, solutionOf, TICK_MS, type Entry, type Session,
 } from './playtest'
 import { GROUPS, inOrder, problems, round2Entries, SHORTER, STORED, toEntry, type Stored } from './playtestRound2'
+import { BANK, toPuzzle } from './bank'
+import { round3Problems } from './bankRules'
+import { shapeSig } from './difficultyProxy'
+import { alternate, ROUND3, round3Entries, ROUND3_SHAPES } from './playtestRound3'
 import { buildSearchPuzzle } from './searchGenerator'
 import { shortestRoute } from './generator'
 import { INITIAL_PLAY_STATE, playReducer } from './playReducer'
@@ -45,7 +49,7 @@ const entries = shuffledSlots().map(s => makeEntry(s)).filter((e): e is Entry =>
     const { sets } = solutionOf(e.puzzle)
     return ids(sets.flat()) === ids([...e.puzzle.grid.flat().filter((t): t is Tile => !!t), ...e.puzzle.rack]) && sets.every(s => isValidRun(s) || isValidGroup(s))
   }))
-  check('the flag is ?playtest=1 or 2 and nothing else', playtestRound('?playtest=1') === 1 && playtestRound('?a=b&playtest=2') === 2 && ['', '?playtest=0', '?playtest', '?playtest=3', '?playtest=12'].every(q => playtestRound(q) === null))
+  check('the flag is ?playtest=1, 2 or 3 and nothing else', playtestRound('?playtest=1') === 1 && playtestRound('?a=b&playtest=2') === 2 && playtestRound('?playtest=3') === 3 && ['', '?playtest=0', '?playtest', '?playtest=4', '?playtest=12'].every(q => playtestRound(q) === null))
 }
 
 console.log('\n=== 2. saving and restoring ===')
@@ -186,7 +190,7 @@ console.log('\n=== 7. round 2: order, storage, timing, export ===')
   check('baselines sit in 1-3, 4-7 and 8-10, in every one of 500 orders', orders.every(es => { const [a, b, c, ...more] = at(es); return more.length === 0 && a <= 2 && b >= 3 && b <= 6 && c >= 7 }))
   check('and reach every position there', new Set(orders.flatMap(at)).size === 10)
   check('all ten puzzles are in every order, the others shuffled', orders.every(es => new Set(es.map(e => e.puzzle.id)).size === 10) && new Set(orders.map(es => es.map(e => e.puzzle.id).join())).size > 450)
-  check('any baseline can come first', new Set(Array.from({ length: 200 }, () => inOrder(STORED.map(toEntry)).find(e => e.group === 'baseline')!.puzzle.id)).size === 3)
+  check('any baseline can come first', new Set(Array.from({ length: 200 }, () => inOrder(STORED.map((s, i) => toEntry(s, i))).find(e => e.group === 'baseline')!.puzzle.id)).size === 3)
 
   // Two rounds side by side in one browser.
   const store = memory()
@@ -228,6 +232,71 @@ console.log('\n=== 7. round 2: order, storage, timing, export ===')
     out.results[0].secondsToFirstMove === 12.3 && out.results[0].moveSeconds.length === 3 && out.results[0].tedious === 'a bit' && out.results[0].another === 'yes')
   two = finish(next(two), 'gave up')
   check('giving up without a move: no first move', currentEntry(two).result!.secondsToFirstMove === null && same(currentEntry(two).result!.moveSeconds, []))
+}
+
+console.log('\n=== 8. round 3 ===')
+{
+  check('six puzzles, three of each grade group', tally(ROUND3.map(p => p.group)) === 'grade 2 3, grade 3 or 4 3', tally(ROUND3.map(p => p.group)))
+  const bad = ROUND3.flatMap((p, i) => round3Problems(p).map(why => `${i + 1}: ${why}`))
+  check('every one passes the bank rules, and its group fits its grade', ROUND3.length === 6 && bad.length === 0, bad.join('; ') || '6 of 6')
+  check('the wide board', ROUND3.length === 6 && ROUND3.every(p => p.board.every(r => r.split(' ').length === 12)))
+  const inBank = new Set(BANK.extreme.puzzles.map(s => { const q = toPuzzle(s, 'extreme', false); return shapeSig(q.grid, q.rack) }))
+  check('none is in the bank, in any form', inBank.size > 0 && ROUND3_SHAPES.length === 6 && ROUND3_SHAPES.every(x => !inBank.has(x)), `${inBank.size} extreme shapes`)
+  if (ROUND3.length) {
+    const other = ROUND3[0].group === 'grade 2' ? 'grade 3 or 4' as const : 'grade 2' as const
+    check('refused: a puzzle filed under the other grade', round3Problems({ ...ROUND3[0], group: other }).length > 0)
+  }
+  const orders = Array.from({ length: 300 }, () => round3Entries())
+  check('the groups alternate in every one of 300 orders', orders.every(es => es.length === 6 && es.every((e, i) => i === 0 || e.group !== es[i - 1].group)))
+  const first = orders.filter(es => es[0]?.group === 'grade 2').length
+  check('either group can come first', first > 90 && first < 210, `${first} of 300 start with grade 2`)
+  check('and any puzzle within its group', new Set(orders.map(es => es.map(e => e.puzzle.id).join())).size > 55, 'of 72 possible orders')
+  check('alternate keeps every item', alternate<number | string>([1, 2, 3], ['a', 'b', 'c']).length === 6)
+  const s3 = newSession(round3Entries(), undefined, 3)
+  check('it is timed and rated like round 2', roundOf(s3) === 3 && same(s3.attempt.moveSeconds, []) && s3.entries.every(e => e.rating.tedious === null && e.rating.another === null) && roundTrip(s3))
+  const out = JSON.parse(exportResults(finish(s3, 'gave up')))
+  check('the export has round, group and grade', out.playtest === 3 && out.puzzles === 6 && out.results[0].group === s3.entries[0].group && out.results[0].measures.grade >= 2 && out.results[0].measures.gradeSteps.length === 6)
+}
+
+console.log('\n=== 9. backups ===')
+{
+  const store = memory()
+  const played = (n: number, startedAt: string): Session => {
+    let s = newSession(round2Entries(), startedAt, 2)
+    for (let i = 0; i < n; i++) s = next(reveal(rate(finish(s, 'solved'), { hard: 4, fun: 5, how: 'worked it out', tedious: 'no', another: 'yes' })))
+    return s
+  }
+  const eight = addTime(oneMove(played(8, 'eight')), 7_000)
+  saveSession(eight, store)
+  check('erasing keeps a dated backup and clears the session', eraseSession(eight, store, '2026-12-23T10:00:00.000Z') && loadSession(2, store) === null && same(loadBackups(2, store), [{ savedAt: '2026-12-23T10:00:00.000Z', session: eight }]))
+  check('finished puzzles are counted', finishedCount(eight) === 8 && finishedCount(played(0, 'x')) === 0)
+  const fresh = played(0, 'fresh')
+  saveSession(fresh, store)
+  check('a session nobody touched is not worth a backup', eraseSession(fresh, store) && loadBackups(2, store).length === 1 && loadSession(2, store) === null)
+  const one = played(1, 'one')
+  saveSession(one, store)
+  const back = restoreBackup(2, 0, one, store, '2026-12-23T11:00:00.000Z')
+  check('restoring gives back exactly what was erased', same(back, eight) && same(loadSession(2, store), eight))
+  check('and what it replaced becomes a backup', same(loadBackups(2, store).map(b => b.session), [one]))
+  for (let i = 0; i < 7; i++) eraseSession(played(2, `s${i}`), store, `2026-12-23T12:0${i}:00.000Z`)
+  check('the last five are kept, newest first', loadBackups(2, store).map(b => b.session.startedAt).join() === 's6,s5,s4,s3,s2')
+  const only = memory()
+  saveSession(played(3, 'r2'), only)
+  eraseSession({ ...newSession(entries), phase: 'rating' }, only)
+  check('rounds have separate backups', loadBackups(1, only).length === 1 && loadBackups(2, only).length === 0 && finishedCount(loadSession(2, only)!) === 3 && backupKey(1) !== backupKey(2))
+  const full = memory()
+  saveSession(eight, full)
+  const set = full.setItem
+  full.setItem = () => { throw new Error('QuotaExceededError') }
+  check('no room for the backup: nothing is erased', eraseSession(eight, full) === false && same(loadSession(2, full), eight))
+  full.setItem = set
+  eraseSession(eight, full)
+  saveSession(one, full)
+  full.setItem = () => { throw new Error('QuotaExceededError') }
+  check('no room while restoring: session and backup both stay', restoreBackup(2, 0, one, full) === null && same(loadSession(2, full), one) && same(loadBackups(2, full)[0].session, eight))
+  const broken = memory()
+  broken.data.set(backupKey(2), '{oops')
+  check('unreadable backups do not crash', loadBackups(2, broken).length === 0)
 }
 
 console.log(`\n=== SELF-CHECKS: ${passed} passed, ${failed} failed ===`)

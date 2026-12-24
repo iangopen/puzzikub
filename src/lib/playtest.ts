@@ -6,12 +6,14 @@
  *   ?playtest=1  12 puzzles generated on the spot: search against the shipped mix
  *   ?playtest=2  10 stored search puzzles in four groups (playtestRound2.ts), which
  *                differ on purpose, to find out what makes one hard
+ *   ?playtest=3  6 stored puzzles of one size (playtestRound3.ts), three with lookahead
+ *                grade 2 and three with 3 or 4, to find out whether the grade does
  *
  * Every difficulty number in this project comes from a simulated player. This
  * records what a PERSON does, so that those numbers can be checked. Nothing here
  * changes how puzzles are generated for the game.
  *
- * TO REMOVE THE MODE: delete the three files above, playtestRound2.*, playtest.verify.ts (and its
+ * TO REMOVE THE MODE: delete the three files above, playtestRound2.* and 3.*, playtest.verify.ts (and its
  * entry in scripts/verify-all.mjs) and scripts/verify-playtest.mjs, then the
  * `playtest` lines in PlayScreen.tsx, `restore` in usePlayState.ts and RESTORE in
  * playReducer.ts.
@@ -21,21 +23,22 @@ import { boardWork, carefulPlayerCost, idxOf, localFlipRows, onePartition, parti
 import { generatePuzzle } from './generator'
 import type { SavedPlay } from './playReducer'
 
-export type Round = 1 | 2
+export type Round = 1 | 2 | 3
 const VERSION = 1
 
 /** The round a query string asks for, or null for the normal game. */
 export function playtestRound(search: string): Round | null {
   const v = new URLSearchParams(search).get('playtest')
-  return v === '1' ? 1 : v === '2' ? 2 : null
+  return v === '1' ? 1 : v === '2' ? 2 : v === '3' ? 3 : null
 }
 
 // ------------------------------------------------------- picking puzzles ---
 
-/** `search` = searchGenerator.ts; `shipped` = the normal mix every player gets. */
+/** `search` = searchGenerator.ts; `shipped` = the templates, which were normal play until
+ * the bank (bank.ts) replaced them. */
 export interface Slot { source: 'search' | 'shipped'; tier: 'hard' | 'extreme' }
-/** Round 2: what was changed about a puzzle. Sizes and settings are in playtestRound2.ts. */
-export type Group = 'baseline' | 'big' | 'top score' | 'big rack'
+/** Rounds 2 and 3: what a puzzle was chosen for. See playtestRound2.ts and playtestRound3.ts. */
+export type Group = 'baseline' | 'big' | 'top score' | 'big rack' | 'grade 2' | 'grade 3 or 4'
 const SLOTS: Slot[] = [
   ...Array.from({ length: 4 }, (): Slot => ({ source: 'search', tier: 'hard' })),
   ...Array.from({ length: 4 }, (): Slot => ({ source: 'search', tier: 'extreme' })),
@@ -45,6 +48,7 @@ const SLOTS: Slot[] = [
 export const ROUNDS: Record<Round, { key: string; puzzles: number }> = {
   1: { key: 'puzzikub_playtest', puzzles: SLOTS.length },
   2: { key: 'puzzikub_playtest2', puzzles: 10 },
+  3: { key: 'puzzikub_playtest3', puzzles: 6 },
 }
 
 export function shuffled<T>(xs: readonly T[]): T[] {
@@ -66,6 +70,9 @@ export interface Measures {
   /** Solutions of the bag, up to 100. Above 1, the row measures compare the board
    * with one of them only. Search puzzles always have 1. */
   solutions: number
+  /** Round 3 only: lookaheadGrade, the highest grade and the steps at each. */
+  grade?: number
+  gradeSteps?: number[]
 }
 
 export type HowSolved = 'worked it out' | 'trial and error' | 'spotted a pattern'
@@ -74,7 +81,7 @@ export interface Rating {
   fun: number | null
   how: HowSolved | null
   note: string
-  /** Round 2 only: absent, not null, in round 1. */
+  /** Not in round 1: absent there, not null. */
   tedious?: 'no' | 'a bit' | 'yes' | null
   another?: 'yes' | 'no' | null
 }
@@ -93,7 +100,7 @@ export interface Result {
   movesAllAttempts: number
   undosAllAttempts: number
   activeSeconds: number
-  /** Round 2 only: active seconds on the clock at every move, over all attempts, and
+  /** Not in round 1: active seconds on the clock at every move, over all attempts, and
    * the first of them. A move is timed when the tile lands. Null = no move made. */
   secondsToFirstMove?: number | null
   moveSeconds?: number[]
@@ -156,14 +163,14 @@ export interface Attempt {
   /** Moves and undos made before earlier resets. */
   movesBefore: number
   undosBefore: number
-  /** Round 2 only, see Result. */
+  /** Not in round 1, see Result. */
   moveSeconds?: number[]
 }
 
 export interface Session {
   version: number
   /** Absent = round 1, whose saved sessions are older than this field. */
-  round?: 2
+  round?: 2 | 3
   startedAt: string
   entries: Entry[]
   index: number
@@ -174,13 +181,13 @@ export interface Session {
 const freshAttempt = (p: Puzzle, round: Round): Attempt => ({
   play: { grid: p.grid, rack: p.rack, history: [], moves: 0, undos: 0 },
   activeMs: 0, resets: 0, movesBefore: 0, undosBefore: 0,
-  ...(round === 2 && { moveSeconds: [] }),
+  ...(round !== 1 && { moveSeconds: [] }),
 })
 
 export const roundOf = (s: Session): Round => s.round ?? 1
 
 export const newSession = (entries: Entry[], startedAt = new Date().toISOString(), round: Round = 1): Session => ({
-  version: VERSION, ...(round === 2 && { round }), startedAt, entries, index: 0, phase: 'playing',
+  version: VERSION, ...(round !== 1 && { round }), startedAt, entries, index: 0, phase: 'playing',
   attempt: freshAttempt(entries[0].puzzle, round),
 })
 
@@ -192,7 +199,7 @@ const withEntry = (s: Session, change: Partial<Entry>): Session =>
 /** Is `moves` a move this session has not recorded yet? Then the clock is due first. */
 export const isNewMove = (s: Session, moves: number): boolean => s.phase === 'playing' && moves > s.attempt.play.moves
 
-/** Call with the clock up to date: in round 2 a new move is stamped with it. */
+/** Call with the clock up to date: from round 2 on a new move is stamped with it. */
 export function recordPlay(s: Session, play: SavedPlay): Session {
   if (s.phase !== 'playing') return s
   const a = s.attempt
@@ -292,6 +299,50 @@ export function loadSession(round: Round, store: Store = localStorage): Session 
 
 export function clearSession(round: Round, store: Store = localStorage): void {
   try { store.removeItem(ROUNDS[round].key) } catch { /* nothing to clear */ }
+}
+
+// --------------------------------------------------------------- backups ---
+
+/** A session that was erased, or replaced by restoring another. */
+export interface Backup { savedAt: string; session: Session }
+const KEEP_BACKUPS = 5
+export const backupKey = (round: Round): string => `${ROUNDS[round].key}_backups`
+export const finishedCount = (s: Session): number => s.entries.filter(e => e.result).length
+
+/** Newest first; [] if there are none or they cannot be read. */
+export function loadBackups(round: Round, store: Store = localStorage): Backup[] {
+  try {
+    const bs = JSON.parse(store.getItem(backupKey(round)) ?? '[]') as Backup[]
+    return Array.isArray(bs) ? bs.filter(b => b?.session?.version === VERSION && Array.isArray(b.session.entries)) : []
+  } catch { return [] }
+}
+
+const isTouched = (s: Session): boolean => finishedCount(s) > 0 || s.phase !== 'playing' || s.attempt.play.moves + s.attempt.movesBefore > 0
+const withBackup = (s: Session, bs: Backup[], savedAt: string): Backup[] => (isTouched(s) ? [{ savedAt, session: s }, ...bs] : bs)
+
+/** Erase a session, after saving a backup of it. False = there was no room for the
+ * backup, and then nothing is erased. */
+export function eraseSession(s: Session, store: Store = localStorage, savedAt = new Date().toISOString()): boolean {
+  const round = roundOf(s)
+  try { store.setItem(backupKey(round), JSON.stringify(withBackup(s, loadBackups(round, store), savedAt).slice(0, KEEP_BACKUPS))) } catch { return false }
+  clearSession(round, store)
+  return true
+}
+
+/** Make backup number `i` the saved session again. The session it replaces takes its place
+ * among the backups. Null = that did not fit, and nothing has changed. */
+export function restoreBackup(round: Round, i: number, current: Session | null, store: Store = localStorage, savedAt = new Date().toISOString()): Session | null {
+  const backups = loadBackups(round, store)
+  const back = backups[i]?.session
+  if (!back) return null
+  const left = backups.filter((_, k) => k !== i)
+  try {
+    // Until the session itself is saved, the backup it came from stays.
+    store.setItem(backupKey(round), JSON.stringify(current ? withBackup(current, backups, savedAt) : backups))
+    if (!saveSession(back, store)) return null
+    store.setItem(backupKey(round), JSON.stringify((current ? withBackup(current, left, savedAt) : left).slice(0, KEEP_BACKUPS)))
+  } catch { return null }
+  return back
 }
 
 // ------------------------------------------------------------- exporting ---

@@ -17,7 +17,8 @@ import { validateGrid } from './validator'
 import stored from './playtestRound2.json'
 
 const base = SEARCH_PARAMS.extreme!
-export const GROUPS: Record<Group, SearchParams & { count: number }> = {
+export type Group2 = Exclude<Group, 'grade 2' | 'grade 3 or 4'>
+export const GROUPS: Record<Group2, SearchParams & { count: number }> = {
   baseline: { ...base, count: 3 },
   big: { N: 14, K: 6, minSplit: 7, M: 60, count: 3 },
   'top score': { ...base, M: 2000, count: 2 },
@@ -29,7 +30,7 @@ export const MAX_ROWS = 14
 /** Tiles are written like the play-test export: "7k", "." = empty. */
 export interface Stored { group: Group; par: number; measures: Measures; board: string[]; rack: string }
 
-export function toEntry(s: Stored, i: number): Entry {
+export function toEntry(s: Stored, i: number, round: 2 | 3 = 2): Entry {
   const copies = new Map<string, number>()
   const tile = (f: string): Tile => {
     const copy = copies.get(f) ?? 0
@@ -37,7 +38,7 @@ export function toEntry(s: Stored, i: number): Entry {
     return makeTile(parseInt(f), f.slice(-1) as Tile['c'], copy)
   }
   const puzzle: Puzzle = {
-    id: `round2_${i}`, name: 'extreme puzzle', diff: 'extreme', generated: true, archetypeId: 'search', optimalMoves: s.par,
+    id: `round${round}_${i}`, name: 'extreme puzzle', diff: 'extreme', generated: true, archetypeId: 'search', optimalMoves: s.par,
     grid: s.board.map(r => r.split(' ').map(f => (f === '.' ? null : tile(f)))),
     rack: s.rack.split(' ').map(tile),
   }
@@ -52,7 +53,7 @@ export const SHORTER = 'a shorter route than par exists'
 /** Everything wrong with a stored puzzle; empty = it may be served. Slow (a second). */
 export function problems(s: Stored): string[] {
   const { puzzle: { grid, rack } } = toEntry(s, 0)
-  const { N, K, minSplit } = GROUPS[s.group]
+  const { N, K, minSplit } = GROUPS[s.group as Group2]
   const bag = [...grid.flat().filter((t): t is Tile => t !== null), ...rack]
   const goal = onePartition(bag)
   if (!goal) return ['no solution']
@@ -89,4 +90,4 @@ export function inOrder<T extends { group?: Group }>(entries: T[]): T[] {
 }
 
 export const STORED = stored as Stored[]
-export const round2Entries = (): Entry[] => inOrder(STORED.map(toEntry))
+export const round2Entries = (): Entry[] => inOrder(STORED.map((s, i) => toEntry(s, i)))

@@ -1121,3 +1121,49 @@ After: 0 of 1,200 can be won without moving a tile, and all 1,200 pars are reach
 - The planner had to change. Its layouts now fill whole rows, and a search that only moved a
   set into a free place missed the best route on 7 of 23 extreme decoys. Sets now push each other
   along the row: 0 of 23, in the same time.
+
+## 13. The lookahead grade and the bank (2026-12-23, branch `deep-puzzles`)
+
+***The grade is a proxy that no person has confirmed.*** Definition: `lookaheadGrade` in
+difficultyProxy.ts. `lookahead.verify.ts` compares it with a literal version of the definition: 300
+puzzles, 3,200 steps, 0 different, 0 against the only solution. About 3 ms per puzzle.
+
+### 13.1 Highest grade, number of puzzles
+
+| | 0 | 1 | 2 | 3 | 4 | 5 (beyond) |
+|---|---|---|---|---|---|---|
+| 200 template extremes | 0 | 172 | 28 | 0 | 0 | 0 |
+| 200 live search extremes (N=10, K=4) | 0 | 1 | 179 | 20 | 0 | 0 |
+| stored hard (150) | 0 | 0 | 141 | 8 | 1 | 0 |
+| stored extreme (150) | 0 | 0 | 0 | 88 | 62 | 0 |
+
+21 of the 28 templates at grade 2 have several solutions; their free choices are not graded.
+Before any choice by score, the rule for extreme (N=14, K=6, two steps at grade 3 or more) is met
+by about 0.6% of draws, the rule for hard by 20%.
+
+### 13.2 The stored puzzles
+
+min / median / max. New: from the click until the new board is drawn, headless Chrome with the CPU
+slowed 4x, 40 presses per tier.
+
+| tier | count | tiles | wide board | narrow board | rack | rows to split | highest grade | careful player | par wide | par narrow | file (gzip) | New p50 / p95 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| easy | 37 | 14 / 17 / 17 | 3-4x9-12 | 6-7x7-8 | 2 | 3 / 3 / 3 | 37 at 1 | 3.2 / 10.3 / 13.4 | 8 / 8 / 10 | 8 / 8 / 9 | 7 kB (1) | 24 / 37 ms |
+| medium | 98 | 22 / 26 / 26 | 4-5x9-12 | 8-10x6-12 | 4-6 | 2 / 2 / 3 | 2 at 0, 92 at 1, 4 at 2 | 0.0 / 17.6 / 34.1 | 7 / 10 / 11 | 9 / 10 / 11 | 23 kB (2) | 29 / 38 ms |
+| hard | 150 | 34 / 39 / 44 | 6-7x12 | 10-12x7 | 4 | 5 / 5 / 10 | 141 at 2, 8 at 3, 1 at 4 | 13.7 / 42.7 / 158.0 | 9 / 16 / 26 | 9 / 15 / 24 | 37 kB (11) | 39 / 46 ms |
+| extreme | 150 | 45 / 51 / 61 | 8-10x12 | 14-17x7 | 6 | 7 / 8 / 14 | 88 at 3, 62 at 4 | 43.9 / 249.2 / 5629.0 | 13 / 21 / 34 | 13 / 19 / 32 | 45 kB (14) | 48 / 61 ms |
+
+Par comes from 256 route searches per board. 64 had left it one too high on 16 of 870 boards; 1,024
+improve none of the 270 easy and medium boards, and none of the 5 hard and 5 extreme puzzles that
+`bank.verify.ts` samples. Only 37 easy and 98 medium puzzles with one solution exist (168,000 draws).
+
+### 13.3 Play-test round 3, by group
+
+| group | highest grade | steps at 2 / 3 / 4 | tiles | rack | rows to split | careful player | par |
+|---|---|---|---|---|---|---|---|
+| grade 2 | 2 | 4 / 0 / 0 | 49 | 6 | 8 | 128.1 | 18 |
+| grade 2 | 2 | 5 / 0 / 0 | 51 | 6 | 8 | 214.4 | 23 |
+| grade 2 | 2 | 3 / 0 / 0 | 49 | 6 | 7 | 164 | 18 |
+| grade 3 or 4 | 3 | 1 / 3 / 0 | 49 | 6 | 8 | 126.1 | 17 |
+| grade 3 or 4 | 3 | 3 / 2 / 0 | 51 | 6 | 8 | 209.8 | 22 |
+| grade 3 or 4 | 3 | 2 / 3 / 0 | 49 | 6 | 7 | 158.5 | 16 |

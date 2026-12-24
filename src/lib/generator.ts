@@ -131,9 +131,10 @@ function solutions({ grid, rack }: Table): Tile[][][] {
  * random numbers, so a puzzle always gets the same answer and Math.random is untouched.
  *
  * The search is a heuristic, so a shorter route may still exist (par.verify.ts
- * measures how often a much longer search finds one).
+ * measures how often a much longer search finds one). More `searches` find shorter ones:
+ * the stored puzzles (bank.ts) had more time.
  */
-export function shortestRoute({ grid, rack }: Table, goals = solutions({ grid, rack })): Drop[] | null {
+export function shortestRoute({ grid, rack }: Table, goals = solutions({ grid, rack }), searches = SEARCHES): Drop[] | null {
   let best: Drop[] | null = null
   const plan = (goal: Tile[][], seed: number, steps: number): number => {
     const route = planSetGoal(grid, rack, goal, steps, seed)
@@ -149,7 +150,7 @@ export function shortestRoute({ grid, rack }: Table, goals = solutions({ grid, r
     const rank = new Map(goals.map(g => [g, plan(g, 1, steps)]))
     goals = goals.sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, SEARCHES)
   }
-  if (goals.length) for (let i = 0; i < SEARCHES; i++) plan(goals[i % goals.length], 2 + i, SEARCH_STEPS)
+  if (goals.length) for (let i = 0; i < searches; i++) plan(goals[i % goals.length], 2 + i, SEARCH_STEPS)
   return best
 }
 
@@ -158,7 +159,26 @@ const LAYOUTS = 5
 const PUZZLES = 10
 
 /**
- * A new puzzle, with its board laid out and par set HERE for every builder.
+ * The puzzle on the wide board with its par, or null if no layout works. `p` still has the
+ * builder's board, one set per row.
+ */
+export function onWideBoard(p: Puzzle, searches?: number): Puzzle | null {
+  const goals = solutions(p)
+  const sizes = goals.map(g => g.map(s => s.length))
+  for (let j = 0; j < LAYOUTS; j++) {
+    const grid = layOutWide(boardSets(p.grid), sizes)
+    const easy = existsNoRelocationWin(grid, p.rack)
+    if (easy.win || easy.exhausted) continue
+    const route = shortestRoute({ grid, rack: p.rack }, goals, searches)
+    if (route) return { ...p, grid, optimalMoves: route.length }
+  }
+  return null
+}
+
+/**
+ * A new puzzle, with its board laid out and par set HERE for every builder. Players no
+ * longer get these: normal play serves stored puzzles (bank.ts). This makes them, and
+ * serves ?forceArchetype=, play-test round 1 and the harnesses.
  *
  * `wide` puts the sets on the wide board (boardLayout.ts); false keeps the builder's
  * one set per row, for screens where `wideBoardFits` says no. The choice is part of the
@@ -175,15 +195,8 @@ export function generatePuzzle(diff: Difficulty, forceType?: ForceType, wide = t
     const p = drawPuzzle(diff, forceType)
     if (!p) return null
     if (!wide) return { ...p, optimalMoves: Math.min(p.optimalMoves, shortestRoute(p)?.length ?? Infinity) }
-    const goals = solutions(p)
-    const sizes = goals.map(g => g.map(s => s.length))
-    for (let j = 0; j < LAYOUTS; j++) {
-      const grid = layOutWide(boardSets(p.grid), sizes)
-      const easy = existsNoRelocationWin(grid, p.rack)
-      if (easy.win || easy.exhausted) continue
-      const route = shortestRoute({ grid, rack: p.rack }, goals)
-      if (route) return { ...p, grid, optimalMoves: route.length }
-    }
+    const laid = onWideBoard(p)
+    if (laid) return laid
   }
   return null
 }
@@ -200,7 +213,7 @@ export function generatePuzzle(diff: Difficulty, forceType?: ForceType, wide = t
  * than failing outright.
  *
  * `forceType` (dev-only) bypasses the probability bands entirely and calls one
- * builder directly. When it is undefined — the only case a real player ever hits
+ * builder directly. When it is undefined — the normal mix
  * — nothing below changes: the same Math.random() draws happen in the same order
  * as before this parameter existed, so generation odds are untouched.
  *

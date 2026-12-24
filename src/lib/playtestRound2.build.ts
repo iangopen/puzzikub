@@ -7,8 +7,8 @@
  */
 import { writeFileSync } from 'node:fs'
 import { shortestRoute } from './generator'
-import { face, measure, type Group } from './playtest'
-import { GROUPS, MAX_ROWS, problems, STORED, type Stored } from './playtestRound2'
+import { face, measure } from './playtest'
+import { GROUPS, type Group2, MAX_ROWS, problems, STORED, type Stored } from './playtestRound2'
 import { buildSearchPuzzle } from './searchGenerator'
 
 if (STORED.length && !process.argv.includes('--replace')) {
@@ -17,7 +17,7 @@ if (STORED.length && !process.argv.includes('--replace')) {
 }
 
 const out: Stored[] = []
-for (const [group, { count, ...params }] of Object.entries(GROUPS) as [Group, (typeof GROUPS)[Group]][]) {
+for (const [group, { count, ...params }] of Object.entries(GROUPS) as [Group2, (typeof GROUPS)[Group2]][]) {
   for (let made = 0, tries = 0; made < count && tries < 50; tries++) {
     const p = buildSearchPuzzle(params)
     if (!p || p.grid.length > MAX_ROWS) continue

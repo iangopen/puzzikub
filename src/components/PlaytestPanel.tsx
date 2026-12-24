@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState, type CSSProperties } from 'react'
 import type { Playtest } from '../hooks/usePlaytest'
 import { formatBoardScale, NAV_SPACE } from '../lib/boardScale'
-import { copyText, currentEntry, exportResults, isRated, ROUNDS, solutionOf, type Entry, type HowSolved } from '../lib/playtest'
+import { copyText, currentEntry, exportResults, finishedCount, isRated, ROUNDS, solutionOf, type Entry, type HowSolved } from '../lib/playtest'
 import { TileStyleContext } from '../lib/themes'
 import { HoverBtn } from './HoverBtn'
 import { TileFace } from './TileFace'
@@ -117,7 +117,8 @@ function Solution({ entry }: { entry: Entry }) {
 export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: number | null }) {
   const { session } = pt
   const total = ROUNDS[pt.round ?? 1].puzzles
-  const second = pt.round === 2
+  /** Rounds 2 and 3 ask two more questions and have taller boards. */
+  const second = pt.round !== 1
   /** The last copy, and how many results it held: out of date once there are more. */
   const [copied, setCopied] = useState<{ message: string; finished: number } | null>(null)
   const [manual, setManual] = useState<string | null>(null)
@@ -125,7 +126,7 @@ export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: numb
   // Give up is below the board, so on a phone the questions would open off screen.
   const phase = session?.phase
   useEffect(() => { if (phase && phase !== 'playing') window.scrollTo(0, 0) }, [phase])
-  // Round 2 boards can be so tall that the pinned rack covers the last rows, so each
+  // These boards can be so tall that the pinned rack covers the last rows, so each
   // puzzle starts with the first row just under the navigation bar, which is pinned too.
   const index = session?.index
   useEffect(() => {
@@ -135,7 +136,7 @@ export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: numb
 
   if (!session) return <div style={{ ...small, padding: '20px 0' }}>{`Preparing puzzles… ${pt.made} of ${total}`}</div>
 
-  const finished = session.entries.filter(e => e.result).length
+  const finished = finishedCount(session)
   const copy = async () => {
     const json = exportResults(session)
     const ok = await copyText(json)
@@ -151,7 +152,6 @@ export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: numb
           {session.phase === 'done' ? 'All puzzles finished' : `Puzzle ${session.index + 1} of ${total}`}
         </span>
         <HoverBtn onClick={copy} disabled={finished === 0}>Copy results</HoverBtn>
-        <ConfirmBtn label="Start over" confirm="Erase everything?" onConfirm={() => { setCopied(null); pt.startOver() }} />
       </div>
       {copied?.finished === finished && <div role="status" style={{ ...small, margin: '0 0 12px' }}>{copied.message}</div>}
       {copied?.finished === finished && manual && (
@@ -198,7 +198,10 @@ export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: numb
 
       {session.phase === 'reveal' && e.result && (
         <div style={card}>
-          <div style={{ ...text, fontWeight: 600, marginBottom: 6 }}>{`${sourceName(e)}, ${e.tier}, par ${e.puzzle.optimalMoves}`}</div>
+          <div style={{ ...text, fontWeight: 600, marginBottom: 6 }}>
+            {/* The groups of round 3 alternate, so naming one would give away all that follow. */}
+            {pt.round === 3 ? `Par ${e.puzzle.optimalMoves}` : `${sourceName(e)}, ${e.tier}, par ${e.puzzle.optimalMoves}`}
+          </div>
           <div style={{ ...small, marginBottom: 14 }}>{`You ${e.result.outcome === 'solved' ? 'solved it in' : 'gave up after'} ${e.result.moves} moves and ${clock(e.result.activeSeconds)}.`}</div>
           <MainBtn onClick={pt.next}>{session.index + 1 === total ? 'See results' : 'Next'}</MainBtn>
         </div>
@@ -222,5 +225,45 @@ export function PlaytestPanel({ pt, reducedTo }: { pt: Playtest; reducedTo: numb
         </div>
       )}
     </>
+  )
+}
+
+const when = (iso: string): string => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/**
+ * Starting over, and the sessions saved before that. It sits at the very bottom of the
+ * page, away from every button used while playing: Start over used to be next to Copy
+ * results, and a whole round was lost to it.
+ */
+export function PlaytestSessions({ pt }: { pt: Playtest }) {
+  const [message, setMessage] = useState('')
+  const { session, backups } = pt
+  if (!session) return null
+  const total = ROUNDS[pt.round ?? 1].puzzles
+  const n = finishedCount(session)
+  const count = (k: number): string => `${k} finished ${k === 1 ? 'puzzle' : 'puzzles'}`
+  const full = 'This browser has no room left to save a backup, so nothing was changed. Copy the results first.'
+  const copy = async (json: string) => { setMessage(await copyText(json) ? 'Copied.' : 'Copying failed.') }
+  return (
+    <div data-sessions="" style={{ borderTop: '0.5px solid var(--border)', margin: '64px 0 32px', padding: '16px 0 0' }}>
+      {backups.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ ...text, marginBottom: 8 }}>Erased sessions <span style={small}>the last five are kept</span></div>
+          {backups.map((b, i) => (
+            <div key={b.savedAt} data-backup="" style={{ ...small, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 16px', marginBottom: 6 }}>
+              <span style={{ flex: 1 }}>{`${when(b.savedAt)}: ${finishedCount(b.session)} of ${total} finished`}</span>
+              <HoverBtn onClick={() => { setMessage(pt.restoreBackup(i) ? 'Restored.' : full); window.scrollTo(0, 0) }}>Restore</HoverBtn>
+              <HoverBtn onClick={() => copy(exportResults(b.session))} disabled={finishedCount(b.session) === 0}>Copy</HoverBtn>
+            </div>
+          ))}
+        </div>
+      )}
+      {message && <div role="status" style={{ ...small, marginBottom: 12 }}>{message}</div>}
+      <ConfirmBtn
+        label="Start over"
+        confirm={n > 0 ? `Erase ${count(n)}?` : 'Erase this puzzle? None are finished.'}
+        onConfirm={() => setMessage(pt.startOver() ? (n > 0 ? `Erased ${count(n)}. Restore brings them back.` : '') : full)}
+      />
+    </div>
   )
 }

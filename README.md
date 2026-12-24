@@ -2,8 +2,8 @@
 
 Puzzikub is a single-player tile puzzle inspired by Rummikub: every puzzle starts
 from a valid board and a small rack, and you clear the rack by rearranging the
-board into new valid sets. Puzzles are generated in the browser and each one
-comes with a par. Puzzikub is an independent fan project and is **not affiliated
+board into new valid sets. It comes with 435 stored puzzles, each in up to 48
+versions and each with a par. Puzzikub is an independent fan project and is **not affiliated
 with or endorsed by** the makers of Rummikub.
 
 **Play it: [iangopen.github.io/puzzikub](https://iangopen.github.io/puzzikub/)**
@@ -25,7 +25,7 @@ with or endorsed by** the makers of Rummikub.
 - You win when the rack is empty and every set on the board is valid. The
   obvious placement never works: building new sets means taking apart ones that
   are already valid.
-- **Par** is the length of the shortest solution the generator's search found. It
+- **Par** is the length of the shortest solution a search found. It
   is a target, not a proven minimum. Undo and Reset are always
   available.
 - Four difficulties: easy, medium, hard and extreme.
@@ -36,14 +36,15 @@ with or endorsed by** the makers of Rummikub.
 
 ## Features
 
-- **Generated puzzles** from several construction "archetypes", including
-  puzzles with a tempting dead-end move and puzzles that need a chain of
-  deductions.
+- **Stored puzzles** in four tiers. Easy and medium come from several construction
+  "archetypes". Hard and extreme were found by a long search, which kept only
+  puzzles where you have to look several steps ahead. You see each puzzle once
+  before any comes back.
 - **Five theme presets** (Minimalist, Glass, Wood, Neon, Paper), light and dark
   mode, sound effects (Web Audio synthesis) and a board-size setting
   (50% to 125%).
 - **Touch support**: drag with a finger, and pan wide boards by swiping empty space.
-- **Library**: save puzzles, generate new ones at any difficulty, replay or
+- **Library**: save puzzles, add new ones at any difficulty, replay or
   delete them. Stored in your browser's `localStorage`.
 - **Editor**: build your own board and rack, then save the puzzle to the Library.
 
@@ -70,7 +71,7 @@ npm run preview    # serve dist/ at http://localhost:4173/puzzikub/
 ## How the engine is verified
 
 All game logic lives in `src/lib/` as plain TypeScript with no React, so it can
-be checked directly. Every generated puzzle must pass four rules:
+be checked directly. Every puzzle must pass four rules:
 
 1. The starting board is already valid.
 2. The board and rack together can be split into valid sets. A solver checks
@@ -80,16 +81,16 @@ be checked directly. Every generated puzzle must pass four rules:
 4. Dropping each rack tile into its most obvious spot without touching the board
    does **not** win.
 
-Standalone check scripts (no test framework) re-verify these rules on
-freshly generated puzzles. They also confirm that each trap really is a dead
+Standalone check scripts (no test framework) re-verify these rules on every
+stored puzzle and on freshly generated ones. They also confirm that each trap really is a dead
 end, that par is reached by a simulated playthrough and rarely beaten by a much longer
 search, and that the solver agrees with
 an independent second solver. Browser checks drive a real headless Chrome
 through the Chrome DevTools Protocol, including genuine touch events.
 
 ```sh
-npm run verify         # build + lint + engine checks + browser checks (~8 min)
-npm run verify:full    # the same, plus the slowest planner check (~10 min)
+npm run verify         # build + lint + engine checks + browser checks (~10 min)
+npm run verify:full    # the same, plus the slowest planner check (~12 min)
 npm run verify:live    # smoke-test the deployed site
 ```
 

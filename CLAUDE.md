@@ -1,5 +1,5 @@
 # Puzzikub — CLAUDE.md
-*Last updated: 2026-12-23 — on branch `board-layout` (off `search-generator`, NOT merged, NOT deployed): sets may touch, and generated puzzles get a wide board. Everything on `search-generator` is in it too. The live site has none of this.*
+*Last updated: 2026-12-23 — on branch `deep-puzzles` (off `board-layout`, NOT merged, NOT deployed): normal play is served from a bank of stored puzzles, graded by how far ahead a player must look. Play-test round 3, `?playtest=3` (dev only), is ready for Ian. The live site has none of this.*
 
 ## Project overview
 Rummikub-style clear-your-rack puzzle game on a free grid.
@@ -16,8 +16,8 @@ base must always be '/puzzikub/' — never change this, never remove it.
 ## Testing & verification workflow
 ### THE STANDING SAFETY NET — run this, do not list harnesses by hand
 ```
-npm run verify        build + lint + 17 engine harnesses + verify:mobile + verify:library + verify-par + verify-board  (~8 min)
-npm run verify:full   the same + valueGroupPlanner                                  (~10 min)
+npm run verify        build + lint + 19 engine harnesses + verify:mobile, :library, -par, -board, -bank  (~10 min)
+npm run verify:full   the same + valueGroupPlanner                                  (~12 min)
 ```
 Run `verify` before AND after any change; run `verify:full` before merging.
 Exit 1 on any failure, with a per-step summary (`scripts/verify-all.mjs`). Two
@@ -815,7 +815,12 @@ src/lib/mixedGoalPlanner.ts  cost model: mixedLayoutMoves + bindMinCostGoal
 src/lib/archetypes.ts     puzzle construction — all six builders
 src/lib/editorRules.ts    pure editor rules: usedIds / mintTile, TILE_COPIES cap
 src/lib/storage.ts        save/load + legacy id-less blob migration
-src/lib/generator.ts      routes generatePuzzle(diff) to archetype builder(s)
+src/lib/generator.ts      routes generatePuzzle(diff) to archetype builder(s). LIVE generation: only for
+                          ?forceArchetype=, play-test round 1, the build scripts and the harnesses
+src/lib/bank.ts           what players get: nextPuzzle(diff, wide), the 48 forms, puzzles seen
+src/lib/bank/*.json       the stored puzzles; routes.json = the answers, never import it in the app
+src/lib/bankRules.ts      what a stored puzzle must pass (build and harness only, not the app)
+src/lib/bank.build.ts     makes the bank; childJobs.ts runs scripts on several processes
 src/lib/difficultyProxy.ts   non-par difficulty proxies (solution count, technique
                              ladder, ...) + partitionCount, used by the
                              runs-to-groups uniqueness gate
@@ -829,15 +834,19 @@ src/lib/boardLayout.ts       layOutWide: the wide starting board. generatePuzzle
                              builder, checks again that no win exists without moving a tile, then
                              sets par. The builders keep their own one-set-per-row grids
 src/lib/playReducer.ts       the play reducer + finish check (usePlayState wraps it)
-src/lib/playtest.ts          ?playtest=1 and 2 (dev only): puzzles, timing, saving, export.
+src/lib/playtest.ts          ?playtest=1, 2 and 3 (dev only): puzzles, timing, saving, backups, export.
                              UI in components/PlaytestPanel.tsx, glue in
                              hooks/usePlaytest.ts. Its header says how to remove it
 src/lib/playtestRound2.ts    round 2: groups, order, and the checks a stored puzzle must pass.
                              playtestRound2.json = the ten puzzles (SPOILERS, do not print),
                              drawn by `npx tsx src/lib/playtestRound2.build.ts --replace`
+src/lib/playtestRound3.ts    round 3, the same way: playtestRound3.json (SPOILERS), playtestRound3.build.ts
 ```
 **Touching sets and the wide board in a browser — `node scripts/verify-board.mjs`** (13 checks by
 mouse, 13 by touch at 390px; part of `npm run verify`; `SHOTS=1` saves screenshots).
+**Stored puzzles in a browser — `node scripts/verify-bank.mjs`** (18 checks: hard and extreme won in
+par by mouse and touch, New 20 times per tier without a repeat, its time with a slow CPU; part of
+`npm run verify`).
 **Library/Editor browser checks — `npm run verify:library`** (37 checks,
 `scripts/verify-library.mjs`; re-run after any change to App, PlayScreen,
 LibraryScreen, EditorScreen, useEditor, usePlayState or storage).
@@ -854,7 +863,8 @@ rewrites `docs/screenshots/search-*.png`). Not part of `npm run verify`.
 won in par, old Library puzzles and running play-tests keep their par, time to a new puzzle).
 
 **Play-test mode in a browser — `node scripts/verify-playtest.mjs`** (round 1: 32 checks
-at desktop size, 30 by touch at 390px; round 2: 30 at desktop size; side by side, about a minute). Not part of `npm run verify`.
+at desktop size, 30 by touch at 390px; rounds 2 and 3: 30 and 24 at desktop size; side by side,
+about a minute). Not part of `npm run verify`.
 
 **Browser checks — `npm run verify:mobile` (174 checks: mobile 42, wide 24,
 touch 54, touch again on forced chain 54). Re-run after ANY change to Board/Rack/DragPreview/TileFace/useDrag/
@@ -888,7 +898,11 @@ src/lib/par.verify.ts                 17   (displayed par, 100 puzzles per tier 
                                           seeds: reached by replay, beaten by a much longer
                                           search on at most 5%. ~80 s over child processes.
                                           Arg = another first seed)
-src/lib/playtest.verify.ts            64   (both rounds; the ten stored puzzles; 4/4/4 split, save and restore, hidden time,
+src/lib/lookahead.verify.ts          13   (lookaheadGrade vs a literal version, step by step, and vs the
+                                          only solution, on 300 puzzles; ~7 s)
+src/lib/bank.verify.ts               47   (EVERY stored puzzle, both boards, as stored and in 5 forms;
+                                          one broken puzzle per rule; serving. ~2 min)
+src/lib/playtest.verify.ts            85   (all rounds, backups; the ten and the six stored puzzles; 4/4/4 split, save and restore, hidden time,
                                           export, localFlipRows on hand-made puzzles)
 src/lib/searchGenerator.verify.ts    32 per tier (200 puzzles each: valid start, one
                                           solution, trick fails, no win without moving
@@ -905,6 +919,47 @@ src/lib/valueGroupPlanner.verify.ts 29   (~6 min — 30 exhaustive L=8 boards;
 ---
 
 ## Current status (update this after each session)
+### 2026-12-23 — deeper puzzles from a bank (branch `deep-puzzles`, off `board-layout` d4278ee): NOT merged, NOT deployed
+Tables: **`GENERATOR_AUDIT.md` §13**.
+
+**The grade** (`lookaheadGrade` in difficultyProxy.ts) is how many steps ahead a player has to
+look. Solve the bag one set at a time, always by the lowest grade that makes progress. Grade 0: a
+tile has one set left that it can join. Grade d: all but one of a tile's sets lead to a
+contradiction at level d. No work limit, so a grade is never cut short.
+***NO PERSON HAS CONFIRMED IT.*** It fits round 1 (templates 1, search puzzles 2), nothing more.
+- The HIGHEST grade is the same in all 48 forms of a puzzle. The NUMBER of steps per grade is not:
+  it depends on which of several forced tiles is taken first. So a rule about steps must hold in
+  every form (`deepInEveryForm`).
+
+**The bank:** easy 37, medium 98, hard 150, extreme 150. Hard is N=10, K=4 with at least 3 steps at
+grade 2 or more; extreme is N=14, K=6 with at least 2 steps at grade 3 or more (62 reach grade 4).
+Each puzzle has a wide and a narrow board, each with its own par, and is served in one of 48 forms.
+The browser remembers what it has seen in `puzzikub_seen`.
+- **Rebuild:** `npx tsx src/lib/bank.build.ts 12` (12 minutes of search and about 25 more for par;
+  tier names after the number redo only those), then `npx tsx src/lib/bank.verify.ts`. If round 3
+  is to change too, build it first (`playtestRound3.build.ts --replace`): the bank leaves out its six.
+- Only 37 easy and 98 medium puzzles exist with one solution, counting the forms of a puzzle as
+  one. More would be recoloured repeats. Groups-to-runs is gone from medium: it always has two solutions.
+- Medium is now 72 cut-point, 24 runs-to-groups and 2 chain, no longer the old mix.
+
+**Round 3:** http://localhost:5174/puzzikub/?playtest=3 with `npm run dev -- --port 5174 --strictPort`.
+Six N=14, K=6 puzzles, three of highest grade 2 and three of grade 3, matched in pairs on tiles,
+split rows and careful-player score. The groups alternate, so the page names them only at the end.
+
+**Backups:** Start over is at the bottom of the page, names what it erases, and first saves a dated
+backup (`<round key>_backups`, last five per round). Restore swaps it with the current session. If
+there is no room for a backup, nothing is erased.
+
+**Do not break:**
+- Never print or screenshot a stored round 2 or 3 board. After an erase the page deals STORED
+  puzzles again: a screenshot there leaked one, and round 3 was redrawn because of it.
+- `routes.json` and `bankRules.ts` must stay out of the app: they hold the answers.
+
+**Open:**
+- Round 3 itself. Six puzzles and one player can show a large effect only.
+- Ian's lost round 2 results cannot be recovered from the app: Start over deleted the only copy.
+- Extreme on a phone has 14 to 17 rows, so the board scrolls at 100%.
+
 ### 2026-12-23 — touching sets + wide board (branch `board-layout`, off `search-generator` fdef6ff): NOT merged, NOT deployed
 Table (size, par and timing before and after): **`GENERATOR_AUDIT.md` §12**.
 
@@ -934,7 +989,8 @@ rack tile still has its spot, and the empty rows are gone.
   because a set against the edge has no free cell on that side.
 - Three of the ten stored round 2 puzzles (5, 6 and 10) now have a route one move shorter than
   their stored par. The numbers were left alone so that all round 2 results use one par.
-- Par can still be one too high: 3 of 100 medium puzzles, all cut-point.
+- Par of LIVE puzzles can be one too high: 3 of 100 medium puzzles, all cut-point. The bank had
+  a longer search.
 - `desktop.png`, `phone.png` and `neon.png` in the README still show the old boards
   (`node scripts/screenshots.mjs` makes new ones).
 
